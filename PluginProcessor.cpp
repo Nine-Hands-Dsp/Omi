@@ -412,6 +412,7 @@ void OmiAudioProcessor::setStateInformation (const void* data, int size)
             auto state = ValueTree::fromXml (*xml);
             currentPreset = (int) state.getProperty ("currentPreset", 0);
             uiSizeIdx = jlimit (-1, 2, (int) state.getProperty ("uiSize", -1));
+            uiSizeIdx = -1;   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
             for (int i = 0; i < numLearn; ++i)
                 ccMap[i].store (jlimit (-1, 127, (int) state.getProperty (String ("cc_") + learnDef (i).id, -1)));
             apvts.replaceState (state);
