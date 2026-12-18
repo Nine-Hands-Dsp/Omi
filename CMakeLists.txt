@@ -39,7 +39,7 @@ juce_add_plugin(Omi
   FORMATS VST3
   VST3_CATEGORIES Fx Analyzer
   PRODUCT_NAME "Omi"
-  VERSION 1.0.9
+  VERSION ${PROJECT_VERSION}
   DESCRIPTION "Guitar to MIDI converter (monophonic, very low tunings) - single pedal format"
   IS_SYNTH FALSE
   NEEDS_MIDI_INPUT TRUE
