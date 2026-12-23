@@ -14,7 +14,7 @@ public:
         float startAngle = juce::degreesToRadians (-135.0f);
         float endAngle   = juce::degreesToRadians ( 135.0f);
         juce::Point<float> shadowOffset { 0.025f, 0.025f };   // lumiere en haut a gauche a 45 deg -> ombre a 45 deg vers le bas a droite
-        float blurMax    = juce::degreesToRadians (40.0f);
+        float blurMax    = 0.0f;                                 // aucun flou de mouvement (regle du 18 dec. 2026)
         float blurStep   = juce::degreesToRadians (3.0f);
         float blurDecay  = 0.6f;
         float dragPixels = 250.0f;
