@@ -123,9 +123,9 @@ FACTORY = [("Neutral", -42, 5.0, 4, 0), ("7 Strings in G", -48, 7.0, 0, 0), ("Ba
            ("8 Strings Sub", -46, 6.0, 0, 0), ("Unison", -48, 8.0, 0, 0), ("Synth Lead", -50, 8.0, 7, 0), ("Octave Up Pad", -50, 3.0, 0, 12),
            ("Fixed Velocity", -48, 0.0, 0, 0), ("Noisy Pickups", -40, 7.0, 0, -12)]
 FACT_DESC = {"fr": [
- "Tous les potards à midi : le réglage chargé à l'ouverture d'Omi, point de départ neutre.",
- "Pour une 7 cordes en Sol : règle aussi Lowest note sur G1, notes franches, à la hauteur réelle (la corde de G sort en G1, déjà dans le registre de la basse).",
- "La guitare joue la basse une octave plus bas, notes franches (le jeu remonte d'une octave si la corde la plus grave passerait sous Lowest MIDI note out).",
+ "Tous les potards à midi : le réglage à l'ouverture d'Omi.",
+ "Pour une 7 cordes en Sol : règle aussi Lowest note sur G1, notes franches, à la hauteur réelle (la corde de G sort en G1).",
+ "La guitare joue la basse une octave plus bas, notes franches (limite basse : Lowest MIDI note out).",
  "Idem, avec les glissements, bends et vibratos transmis en pitch bend (±2) : réglez le VST de basse sur ±2 s'il ignore le RPN.",
  "Pour une 8 cordes : règle aussi Lowest note sur F#1, la note jouée est envoyée telle quelle, déjà dans le registre de la basse.",
  "La note jouée, sans transposition, très dynamique : doublure synthé ou orgue.",
