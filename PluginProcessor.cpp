@@ -95,11 +95,11 @@ AudioProcessorValueTreeState::ParameterLayout OmiAudioProcessor::createLayout()
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "active", 1 }, "Footswitch", true));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "midiFsMode", 1 }, "MIDI Footswitch Mode",
                                                          StringArray { "Latching (127 / 0)", "Momentary (toggle)" }, 0));
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "feel", 1 }, "Play Feel", feelNames(), 1));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "feel", 1 }, "Play Feel", feelNames(), 0));
     p.push_back (std::make_unique<AudioParameterInt> (ParameterID { "channel", 1 }, "MIDI Channel", 1, 16, 1));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "lowest", 1 }, "Lowest Note", lowestNames(), 4));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "thru", 1 }, "Guitar Audio", StringArray { "Thru", "Mute" }, 0));
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "fold", 1 }, "Lowest MIDI Note Out", foldNames(), 1));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "fold", 1 }, "Lowest MIDI Note Out", foldNames(), 4));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "octHold", 1 }, "Octave Hold", true));
     return { p.begin(), p.end() };
 }

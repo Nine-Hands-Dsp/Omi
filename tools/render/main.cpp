@@ -40,20 +40,31 @@ int main (int argc, char** argv)
     };
     auto silence = [&] (double secs) { int n = 0, l = 0; play (0, 0, 0, n, l); for (int k = 0; k < (int) (secs * fs / 256); ++k) { AudioBuffer<float> b (2, 256); b.clear(); MidiBuffer m; proc.processBlock (b, m); } for (auto& p : phase) p = 0; };
 
-    proc.applyFactoryPreset (2);                // Bass Mono : -12
     int ok = 0, tot = 0;
-    for (int fold : { 0, 1 })
+    auto check = [&] (const char* what, bool good) { ++tot; if (good) ++ok; std::printf ("%s : %s\n", what, good ? "ok" : "ERREUR"); };
+    check ("defaut Play feel = Fast", proc.rawAt (OmiAudioProcessor::rFeel) == 0.0f);
+    check ("defaut Lowest MIDI note out = G#0", OmiAudioProcessor::foldNote ((int) proc.rawAt (OmiAudioProcessor::rFold)) == 20);
+    {
+        // un projet enregistre avec d'autres reglages les retrouve
+        OmiAudioProcessor a, b; MemoryBlock mb;
+        a.setParamValue ("feel", 1.0f); a.setParamValue ("fold", 1.0f); a.setParamValue ("lowest", 2.0f);
+        a.getStateInformation (mb); b.setStateInformation (mb.getData(), (int) mb.getSize());
+        check ("projet existant : Normal / B0 / G1 gardes", b.rawAt (OmiAudioProcessor::rFeel) == 1.0f && b.rawAt (OmiAudioProcessor::rFold) == 1.0f && b.rawAt (OmiAudioProcessor::rLowest) == 2.0f);
+    }
+    proc.applyFactoryPreset (2);                // Bass Mono : -12
+    for (int fold : { 0, 1, 4 })
     {
         // fold 0 : Off, accordages tres bas (Lowest G#0), toutes les notes -12
         // fold 1 : B0 + 7 cordes en Sol (Lowest G1) : G1 - 12 = G0 sous B0 -> tout le jeu remonte d'une octave (D2 reste au-dessus de G1)
+        // fold 4 : G#0 + 7 cordes en Sol# (Lowest G#1) : G#1 - 12 = G#0, rien ne remonte
         proc.setParamValue ("fold", (float) fold);
-        proc.setParamValue ("lowest", fold == 0 ? 5.0f : 2.0f);
-        const std::vector<int> notes = fold == 0 ? std::vector<int> { 32, 30, 28, 26, 21, 20, 40, 52 } : std::vector<int> { 31, 38, 43, 36, 33, 31, 38 };
+        proc.setParamValue ("lowest", fold == 0 ? 5.0f : fold == 1 ? 2.0f : 6.0f);
+        const std::vector<int> notes = fold == 0 ? std::vector<int> { 32, 30, 28, 26, 21, 20, 40, 52 } : fold == 1 ? std::vector<int> { 31, 38, 43, 36, 33, 31, 38 } : std::vector<int> { 32, 39, 44, 49, 54, 58, 63, 32 };
         for (int n : notes)
         {
             int cnt = 0, last = -1;
             play (n, 0.6, 0.4f, cnt, last);
-            const int want = fold == 0 ? n - 12 : n;
+            const int want = fold == 1 ? n : n - 12;
             ++tot; if (cnt == 1 && last == want) ++ok;
             std::printf ("fold %d : joue %s -> %d note(s), derniere %s (attendu %s)\n", fold, OmiAudioProcessor::noteName (n).toRawUTF8(), cnt, OmiAudioProcessor::noteName (last).toRawUTF8(), OmiAudioProcessor::noteName (want).toRawUTF8());
             silence (0.1);

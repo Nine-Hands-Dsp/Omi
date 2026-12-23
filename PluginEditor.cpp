@@ -791,7 +791,7 @@ PopupMenu OmiAudioProcessorEditor::buildContextMenu (int learnIdx)
     for (int i = 0; i < 3; ++i) feel.addItem (50 + i, feelHelp[i], true, fNow == i);
     menu.addSubMenu ("Play feel", feel);
     const int lNow = roundToInt (proc.rawAt (OmiAudioProcessor::rLowest));
-    for (int i = 0; i < OmiAudioProcessor::numLowest; ++i) lowest.addItem (60 + i, OmiAudioProcessor::lowestNames()[i], true, lNow == i);
+    for (int k = 0; k < OmiAudioProcessor::numLowest; ++k) { const int i = OmiAudioProcessor::lowestMenuOrder (k); lowest.addItem (60 + i, OmiAudioProcessor::lowestNames()[i], true, lNow == i); }
     menu.addSubMenu ("Lowest note", lowest);
     const int cNow = roundToInt (proc.rawAt (OmiAudioProcessor::rChannel));
     for (int i = 1; i <= 16; ++i) chan.addItem (70 + i, "Channel " + String (i), true, cNow == i);
@@ -799,7 +799,7 @@ PopupMenu OmiAudioProcessorEditor::buildContextMenu (int learnIdx)
     PopupMenu fold;
     const int foNow = roundToInt (proc.rawAt (OmiAudioProcessor::rFold));
     fold.addSectionHeader ("Lower notes go up one octave");
-    for (int i = 0; i < 4; ++i) fold.addItem (40 + i, OmiAudioProcessor::foldNames()[i], true, foNow == i);
+    for (int k = 0; k < OmiAudioProcessor::numFold; ++k) { const int i = OmiAudioProcessor::foldMenuOrder (k); fold.addItem (i < 4 ? 40 + i : 41 + i, OmiAudioProcessor::foldNames()[i], true, foNow == i); }   // 44 = octave hold
     menu.addSubMenu ("Lowest MIDI note out", fold);
     menu.addItem (44, "Octave hold (keep the ringing note when its octave is played)", true, proc.rawAt (OmiAudioProcessor::rOctHold) > 0.5f);
     const bool muted = proc.rawAt (OmiAudioProcessor::rThru) > 0.5f;
@@ -852,6 +852,7 @@ void OmiAudioProcessorEditor::showContextMenu (int learnIdx)
             if      (r == NineHandsWindow::idLatch)     pr.setParamValue ("midiFsMode", 0.0f);
             else if (r == NineHandsWindow::idMomentary) pr.setParamValue ("midiFsMode", 1.0f);
             else if (r >= 40 && r <= 43) pr.setParamValue ("fold", (float) (r - 40));
+            else if (r == 45) pr.setParamValue ("fold", 4.0f);
             else if (r == 44) pr.setParamValue ("octHold", pr.rawAt (OmiAudioProcessor::rOctHold) > 0.5f ? 0.0f : 1.0f);
             else if (r >= 50 && r <= 52) pr.setParamValue ("feel", (float) (r - 50));
             else if (r >= 60 && r < 60 + OmiAudioProcessor::numLowest) pr.setParamValue ("lowest", (float) (r - 60));
