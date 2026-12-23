@@ -1,8 +1,10 @@
 #pragma once
+
 #include <cmath>
 #include <cstring>
 #include <algorithm>
 #include <array>
+#include <iterator>
 
 //==============================================================================
 // OMI (NINE HANDS | DSP) - convertisseur guitare -> MIDI monophonique, dans l'esprit des interfaces GK-MIDI Roland (GI-20).
@@ -19,8 +21,10 @@
 //  4. stabilisation : mediane glissante des estimations, confirmation sur plusieurs analyses avant une nouvelle note,
 //     saut d'octave exige deux fois plus de confirmations, hysteresis de 0,6 demi-ton entre deux notes ;
 //  5. tenue : une analyse ratee (fin de note, bruit) ne coupe jamais la note ; seule la porte de niveau (seuil SENS
-//     avec 6 dB d'hysteresis) ou une nouvelle note confirmee y mettent fin ; nouvelle attaque sur la meme note
-//     reconnue par l'enveloppe (re-declenchement).
+//     avec 6 dB d'hysteresis) ou une nouvelle note confirmee y mettent fin ;
+//  6. rythmiques rapides : chaque coup de mediator est cherche par l'energie, les aigus et 7 bandes a la fois (toutes les 45 ms au
+//     plus) ; sur la meme note, il faut que la vibration grave soit rompue par le coup, sinon c'est un bruit de main ;
+//  7. power chords : deux peignes (fondamentale et quinte) reconnaissent l'accord et donnent sa fondamentale.
 // Aucune allocation, aucun verrou : tout est dimensionne dans prepare().
 //==============================================================================
 namespace omi
@@ -46,6 +50,59 @@ struct Biquad
         z2 = b2 * x - a2 * y;
         return y;
     }
+};
+
+
+//==============================================================================
+// Attaques multibandes : 7 bandes d'une octave (110 Hz a 6,5 kHz). Un coup de mediator fait monter plusieurs bandes a la fois
+// par rapport a leur maximum des 30 ms precedentes, meme sur une corde qui sonne encore aussi fort ; le battement d'une corde
+// grave (une impulsion par periode) ne depasse pas ce maximum. Une mesure par milliseconde.
+struct PickDetector
+{
+    static constexpr int bands = 7, histLen = 40, gap = 4, memory = 30;      // ms
+    struct Band { float b0 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0; inline float process (float x) { const float y = b0 * x + z1; z1 = -a1 * y + z2; z2 = -b0 * x - a2 * y; return y; } };
+
+    void prepare (double sampleRate)
+    {
+        fs = (float) sampleRate; blockLen = std::max (1, (int) (0.001f * fs)); coef = 1.0f - std::exp (-1.0f / (0.0025f * fs));
+        static const float fc[bands] = { 110.0f, 220.0f, 440.0f, 880.0f, 1760.0f, 3500.0f, 6500.0f };
+        for (int i = 0; i < bands; ++i)
+        {
+            const double w = 2.0 * 3.14159265358979323846 * fc[i] / fs, al = std::sin (w) / 2.4, a0 = 1.0 + al;
+            band[i].b0 = (float) (al / a0); band[i].a1 = (float) (-2.0 * std::cos (w) / a0); band[i].a2 = (float) ((1.0 - al) / a0);
+        }
+        reset();
+    }
+    void reset()
+    {
+        for (auto& b : band) b.z1 = b.z2 = 0.0f;
+        for (int i = 0; i < bands; ++i) { energy[i] = block[i] = 0.0f; for (auto& v : hist[i]) v = 0.0f; }
+        count = 0; pos = 0; age = 1 << 20; armed = true;
+    }
+    bool process (float x)
+    {
+        for (int i = 0; i < bands; ++i) { const float y = band[i].process (x); energy[i] += (y * y - energy[i]) * coef; block[i] = std::max (block[i], energy[i]); }
+        if (age < (1 << 28)) ++age;
+        if (++count < blockLen) return false;
+        count = 0; pos = (pos + 1) % histLen;
+        float sum = 0.0f;
+        for (int i = 0; i < bands; ++i)
+        {
+            hist[i][pos] = block[i]; block[i] = energy[i];
+            if (i < 2) continue;                                     // les deux bandes graves fluctuent trop avec la periode
+            float mx = 0.0f;
+            for (int k = gap; k < gap + memory; ++k) mx = std::max (mx, hist[i][(pos - k + histLen) % histLen]);
+            sum += std::clamp (std::log10 ((hist[i][pos] + 5.0e-6f) / (mx + 5.0e-6f)), 0.0f, 1.2f);
+        }
+        const float score = sum / (float) (bands - 2);
+        if (score < 0.6f * threshold) armed = true;
+        if (armed && score > threshold && age > (int) (0.045f * fs)) { armed = false; age = 0; return true; }
+        return false;
+    }
+private:
+    static constexpr float threshold = 0.12f;                        // montee moyenne : +1,2 dB sur les 5 bandes
+    Band band[bands]; float energy[bands] {}, block[bands] {}, hist[bands][histLen] {};
+    float fs = 48000.0f, coef = 0.0f; int blockLen = 48, count = 0, pos = 0, age = 1 << 20; bool armed = true;
 };
 
 struct Settings
@@ -79,7 +136,8 @@ public:
         fs = sampleRate;
         decim = std::max (1, (int) std::floor (fs / 8000.0));
         fsd = fs / decim;
-        hp.highpass (fs, 18.0, 0.707);
+        picks.prepare (fs);
+        hp.highpass (fs, 18.0, 0.707); hfHp.highpass (fs, 1800.0, 0.707);
         const double qs[3] = { 0.5176, 0.7071, 1.9319 };          // Butterworth 6e ordre
         for (int i = 0; i < 3; ++i) lp[i].lowpass (fs, 1400.0, qs[i]);
         reset();
@@ -87,11 +145,16 @@ public:
 
     void reset()
     {
+        picks.reset(); hfHp.reset(); hfE = hfBlock = hfPrev = enPrev = enBlock = 0.0f; hfCount = 0;
+        std::fill (std::begin (hfHist), std::end (hfHist), 0.0f);
+        std::fill (std::begin (enHist), std::end (enHist), 0.0f);
+        std::fill (std::begin (envHist), std::end (envHist), -120.0f);
+        isChord = heldChord = false; ringRoot = -1; sinceOnsetDec = 1 << 24;
         hp.reset(); for (auto& f : lp) f.reset();
         std::memset (ring, 0, sizeof (ring));
         writePos = 0; decCount = 0; hopCount = 0;
-        env = 0.0f; fastE = slowE = fastPrev1 = fastPrev2 = 0.0f; prevIn = fastD = slowD = dPrev1 = dPrev2 = 0.0f; envDb = -120.0f; gateOpen = false; gateLowTime = 0;
-        onsetFlag = false; onsetStrong = false; onsetPeak = -120.0f; onsetAge = 1 << 20;
+        env = 0.0f; fastE = 0.0f; envDb = -120.0f; gateOpen = false; gateLowTime = 0;
+        onsetFlag = false; onsetPeak = -120.0f; onsetAge = 1 << 20;
         histCount = 0; candNote = -1; candCount = 0;
         note = -1; sentNote = -1; lastBend = 8192; bendSm = 0.0f;
         detectedMidi = -1.0f; clarity = 0.0f; rpnSentFor = -1;
@@ -114,27 +177,35 @@ public:
 
         const float relCoef = std::exp (-1.0f / (0.060f * (float) fs));   // enveloppe : attaque immediate, retombee 60 ms
         const float fastCoef = std::exp (-1.0f / (0.004f * (float) fs));    // energie rapide (4 ms)
-        const float refCoef  = std::exp (-1.0f / (0.100f * (float) fs));    // energie de reference (100 ms)
+        const float hfCoef = 1.0f - std::exp (-1.0f / (0.0015f * (float) fs));
+        const int hfLen = (int) (0.0025 * fs);
         for (int i = 0; i < n; ++i)
         {
             const float in = x[i];
             const float a = std::abs (in);
             env = a > env ? a : env * relCoef;
             fastE = fastE * fastCoef + in * in * (1.0f - fastCoef);
-            slowE = slowE * refCoef + fastE * (1.0f - refCoef);
-            // brillance (energie de la derivee) : une attaque de mediator apporte des aigus frais, meme quand la nouvelle
-            // corde est moins forte que la precedente (corde grave apres une plus aigue)
-            const float dd = in - prevIn; prevIn = in;
-            fastD = fastD * fastCoef + dd * dd * (1.0f - fastCoef);
-            slowD = slowD * refCoef + fastD * (1.0f - refCoef);
-            if (++snapCount >= (int) (0.005 * fs)) { snapCount = 0; fastPrev2 = fastPrev1; fastPrev1 = fastE; dPrev2 = dPrev1; dPrev1 = fastD; }
-            // attaque (nouveau coup de mediator) : energie +6 dB au-dessus de la reference et +5 dB en 10 ms
-            const bool energyOnset = fastE > 2.5f * slowE + 1.0e-9f && fastE > 2.0f * fastPrev2 + 1.0e-9f;  // +4 dB sur la reference, +3 dB en 10 ms
-            const bool brightOnset = fastD > 3.0f * slowD + 1.0e-12f && fastD > 2.5f * dPrev2 + 1.0e-12f;  // brillance : +5 dB, +4 dB en 10 ms
-            if (energyOnset && onsetFlag && ! onsetStrong) onsetStrong = true;   // l'energie confirme une attaque deja vue aux aigus
-            if ((energyOnset || brightOnset)
-                && env > 1.0e-3f && onsetAge > (int) (0.080 * fs))
-                { onsetFlag = true; onsetStrong = energyOnset; onsetAge = 0; onsetPeak = -120.0f; sinceOnsetDec = (int) (0.006 * fsd); }   // l'attaque a commence ~6 ms avant d'etre reconnue
+            // coup de mediator : energie, aigus (> 1,8 kHz) ou plusieurs bandes a la fois au-dessus de leur maximum recent (45 ms,
+            // plus long que la periode de la corde la plus grave : une corde grave qui sonne ne declenche pas)
+            const float h = hfHp.process (in);
+            hfE += (h * h - hfE) * hfCoef;
+            hfBlock = std::max (hfBlock, hfE); enBlock = std::max (enBlock, fastE);
+            if (++hfCount >= hfLen)
+            {
+                hfCount = 0;
+                for (int k = recent + 1; k > 0; --k) { hfHist[k] = hfHist[k - 1]; enHist[k] = enHist[k - 1]; }
+                hfHist[0] = hfBlock; hfBlock = hfE; enHist[0] = enBlock; enBlock = fastE;
+                hfPrev = enPrev = 0.0f;
+                for (int k = 1; k <= recent; ++k) { hfPrev = std::max (hfPrev, hfHist[k]); enPrev = std::max (enPrev, enHist[k]); }
+            }
+            const bool energyOnset = fastE > 1.7f * enPrev + 1.0e-9f;
+            const bool brightOnset = hfE > 2.0f * hfPrev + 1.0e-10f;
+            const bool bandsOnset  = picks.process (in);
+            if ((energyOnset || brightOnset || bandsOnset) && env > 1.0e-3f && onsetAge > (int) (0.045 * fs))
+            {
+                onsetFlag = true; onsetAge = 0; onsetPeak = -120.0f; candNote = -1; candCount = 0; ringRoot = -1;
+                sinceOnsetDec = (int) (0.004 * fsd);                 // l'attaque a commence ~4 ms avant d'etre reconnue
+            }
             ++onsetAge;
             if (onsetAge < (int) (0.030 * fs)) onsetPeak = std::max (onsetPeak, toDb (env));
 
@@ -168,6 +239,7 @@ private:
     void analyse (int sample, const Settings& s, Event* ev, int& nEv)
     {
         envDb = toDb (env);
+        envHist[envPos] = envDb; envPos = (envPos + 1) & 31;
         // porte de niveau : ouverture au seuil SENS, fermeture 6 dB plus bas pendant 40 ms
         if (envDb >= s.sensDb) { gateOpen = true; gateLowTime = 0; }
         else if (envDb < s.sensDb - 6.0f)
@@ -185,16 +257,25 @@ private:
         }
 
         float f0 = 0.0f, clar = 0.0f;
-        const bool ok = detect (s, f0, clar);
+        bool ok = detect (s, f0, clar);
         clarity = clar;
+        // jamais de coup perdu : si la hauteur reste floue ~55 ms apres l'attaque (rythmique etouffee), la meilleure estimation, sinon
+        // la note precedente, est envoyee
+        if (onsetFlag && note >= 0 && sinceOnsetDec > (int) (std::max (0.055, 2.1 / (double) s.lowestHz) * fsd) && (! ok || clar < 0.7f))
+        {
+            const int c = (ok && clar >= 0.5f) ? (int) std::lround (69.0f + 12.0f * std::log2 (f0 / 440.0f)) : note;
+            onsetFlag = false; histCount = 0;
+            if (sentNote >= 0) stopNote (sample, s, ev, nEv);
+            startNote (c, (float) c, sample, s, ev, nEv);
+            return;
+        }
+        if (onsetFlag && note >= 0 && notePeriod + 2 > lastTop) return;   // la meme note est peut-etre rejouee : attendre de voir sa periode
         const float minClarity = s.feel == 0 ? 0.65f : (s.feel == 1 ? 0.62f : 0.70f);
         if (! ok || clar < minClarity) return;                    // analyse ratee : la note en cours est tenue
 
-        noteAge += hop * decim;
-        if (onsetFlag && note >= 0 && noteAge < (int) (0.120 * fs)) onsetFlag = false;   // pas de re-attaque juste apres une note
         const float midi = 69.0f + 12.0f * std::log2 (f0 / 440.0f);
         // mediane glissante des dernieres estimations
-        const int histLen = (s.feel == 0 ? 3 : (s.feel == 1 ? 5 : 7)) * 1;
+        const int histLen = s.feel == 0 ? 3 : (s.feel == 1 ? 5 : 7);
         if (onsetFlag) histCount = 0;                             // nouvelle attaque : on repart de zero
         for (int k = std::min (histCount, histMax - 1); k > 0; --k) hist[k] = hist[k - 1];
         hist[0] = midi; histCount = std::min (histCount + 1, histMax);
@@ -203,11 +284,12 @@ private:
         std::copy (hist, hist + m, tmp);
         std::nth_element (tmp, tmp + m / 2, tmp + m);
         const float med = tmp[m / 2];
-        detectedMidi = med;
+        // ecran : la note en cours ; une estimation passagere d'une autre note n'est affichee qu'une fois la note confirmee (startNote)
+        if (note < 0 || s.bendRange > 0 || std::abs (med - (float) note) < 1.0f) detectedMidi = med;
 
         int confirmBase = s.feel == 0 ? 2 : (s.feel == 1 ? 3 : 5);
         if (clar >= 0.87f) confirmBase = std::max (1, confirmBase - 1);
-        const int c = (int) std::lround (med);
+        int c = (int) std::lround (med);
 
         // tenue d'octave : la note en cours sonne encore et l'on joue la meme note une ou deux octaves au-dessus ->
         // la premiere note est gardee (le melange des deux cordes reste periodique a la periode de la premiere)
@@ -220,7 +302,9 @@ private:
             // la premiere note sonne-t-elle encore ? le peigne a la periode de la nouvelle note efface celle-ci (et les
             // harmoniques paires de la premiere) : il reste les harmoniques impaires de la premiere si elle sonne encore
             const float odd = oddResidue (lastTau, pc);
-            if (v >= 0.80f && odd >= 0.014f) { onsetFlag = false; candNote = note; candCount = 0; detectedMidi = (float) note; return; }
+            if (v >= 0.80f && onsetFlag && odd >= 0.07f) c = note;     // la corde grave vient d'etre rejouee (ses harmoniques impaires dominent)
+            else if (v >= 0.80f && odd >= 0.014f && onsetFlag && sinceOnsetDec < (int) (0.062 * fsd)) return;   // sonne-t-elle vraiment encore ? (corde peut-etre en train d'etre etouffee)
+            else if (v >= 0.80f && odd >= 0.014f) { onsetFlag = false; candNote = note; candCount = 0; detectedMidi = (float) note; return; }
         }
 
         if (note < 0 || onsetFlag)
@@ -229,8 +313,16 @@ private:
             if (c == candNote) ++candCount; else { candNote = c; candCount = 1; }
             if (candCount >= confirmBase)
             {
-                // attaque vue seulement aux aigus (bruit de frette, glisse) sur la note qui sonne deja : pas de nouvelle note
-                if (onsetFlag && ! onsetStrong && note >= 0 && c == note) { onsetFlag = false; candNote = note; candCount = 0; return; }
+                if (onsetFlag && note >= 0)
+                {
+                    float coh, ratio; continuity (coh, ratio);
+                    // corde etouffee (l'energie s'effondre), ou meme note dont la vibration continue sans rupture (bruit de frette,
+                    // glisse) : ce n'est pas un coup de mediator
+                    const bool notPicked = c != note ? ratio < 0.10f
+                                                     : ratio < 0.4f || (heldChord ? coh > 0.92f && ratio < 1.2f : coh > 0.96f && ratio < 1.05f);
+                    if (notPicked) { onsetFlag = false; candNote = note; candCount = 0; return; }
+                }
+                if (onsetFlag && note >= 0 && ! heldChord && c == note + 7) ringRoot = note;   // quinte jouee sur une fondamentale qui sonne encore
                 const bool retrig = onsetFlag;
                 onsetFlag = false;
                 if (sentNote >= 0 && (retrig || c != note)) stopNote (sample, s, ev, nEv);
@@ -251,10 +343,13 @@ private:
         }
         if (std::abs (med - (float) note) < 0.6f) { candNote = note; candCount = 0; return; }   // hysteresis
 
-        // changement de note (legato, hammer-on, slide en mode chromatique)
+        // changement de note sans attaque (legato, hammer-on, slide en mode chromatique) : la nouvelle hauteur doit tenir ~32 ms
+        // fin de note (la corde s'eteint) : ce qui reste (autres cordes, bruit de main) ne fait pas changer de note
+        if (envDb < envHist[(envPos + 32 - 20) & 31] - 8.0f || clar < 0.88f) { candNote = note; candCount = 0; return; }
         const int interval = std::abs (c - note);
         const bool octaveJump = interval == 12 || interval == 24 || interval == 19;
-        const int need = octaveJump ? confirmBase * 2 : confirmBase;
+        const int legBase = s.feel == 0 ? 5 : (s.feel == 1 ? 8 : 12);
+        const int need = octaveJump ? legBase * 2 : (interval == 1 ? legBase + 4 : legBase);
         if (c == candNote) ++candCount; else { candNote = c; candCount = 1; }
         if (candCount >= need)
         {
@@ -301,11 +396,10 @@ private:
         }
         if (nKeys == 0 || best < 0.3f) return false;
 
-        const float k = 0.88f;
+        const float k = 0.96f;
         int sel = keyIdx[0];
         for (int i = 0; i < nKeys; ++i) if (nsdf[keyIdx[i]] >= k * best) { sel = keyIdx[i]; break; }
 
-        // correction d'octave : une periode multiple nettement plus coherente l'emporte (fondamentale faible des cordes graves)
         // correction d'octave (fondamentale faible des cordes graves) : seulement si la periode choisie est peu nette et si
         // la periode double (ou triple) est nettement meilleure ; sinon une corde plus aigue etait prise pour une plus grave
         if (nsdf[sel] < 0.90f)
@@ -316,7 +410,7 @@ private:
             int ci = cand; float cv = nsdf[cand];
             for (int d = -3; d <= 3; ++d)
                 if (cand + d >= tauMin && cand + d <= tauMax && nsdf[cand + d] > cv) { cv = nsdf[cand + d]; ci = cand + d; }
-                        if (cv > 0.85f && cv > nsdf[sel] + 0.10f) { sel = ci; break; }
+            if (cv > 0.85f && cv > nsdf[sel] + 0.10f) { sel = ci; break; }
         }
 
         // interpolation parabolique
@@ -327,7 +421,88 @@ private:
         f0 = (float) (fsd / tauF);
         lastTau = tauF;
         clar = b;
+        isChord = false;
+        {
+            // power chord (fondamentale + quinte, avec ou sans octave)
+            const float half = tauF * 0.5f; const float low = (float) (fsd / (s.lowestHz * 0.97f));
+            auto semis = [this] (float T) { return (int) std::lround (69.0f + 12.0f * std::log2 ((float) fsd / T / 440.0f)); };
+            float bestR = 1.0f, bestT = 0.0f;
+            if (heldChord && note >= 0)                              // l'accord en cours est-il rejoue ?
+            {
+                const int d = semis (tauF) - note;
+                if (d == 7 || d == 12 || d == 19 || d == 24 || d == -12 || d == 0)
+                {
+                    const float r = chordResidue (notePeriod, avail);
+                    if (r > 1.5f) { if (onsetFlag) { clar = 0.0f; return false; } }
+                    else if (r < 0.20f) { bestR = r; bestT = notePeriod; }
+                }
+            }
+            if (bestT == 0.0f && half >= tauMin) { const float r = chordResidue (half, avail); if (r < 0.05f) { bestR = r; bestT = half; } }
+            if (bestT == 0.0f && clar < 0.93f)
+            {
+                float t0 = low * 0.985f; const float step = 0.971532f;   // quart de ton
+                for (int i = 0; i < 54 && t0 > tauMin; ++i, t0 *= step) { const float r = chordResidue (t0, avail); if (r < bestR) { bestR = r; bestT = t0; } }
+                if (! (bestR < 0.13f && bestR < 0.35f * (1.0f - clar))) bestT = 0.0f;
+            }
+            if (bestT > 0.0f)
+            {
+                const int root = semis (bestT);
+                // la fondamentale sonnait deja (note seule) et seule la quinte vient d'etre jouee : c'est la quinte
+                if (onsetFlag && note == root && ! heldChord && rootContinues (bestT)) ringRoot = root;
+                if (root == ringRoot) { f0 = (float) (fsd / (bestT * 2.0f / 3.0f)); lastTau = bestT * 2.0f / 3.0f; }
+                else { isChord = true; f0 = (float) (fsd / bestT); lastTau = bestT; }
+                clar = std::max (clar, 1.0f - bestR);
+            }
+        }
         return f0 >= s.lowestHz * 0.97f && f0 <= 1500.0f;
+    }
+
+    // energie restante apres deux peignes (periodes de la fondamentale et de la quinte), rapportee a l'attendu sans correlation
+    float chordResidue (float T, int avail) const
+    {
+        const float q = T * 2.0f / 3.0f; const int w = std::max ((int) (0.010 * fsd), (int) (0.6f * T));
+        if (w + (int) (T + q) + 3 > avail) return 2.0f;
+        auto rd = [this] (float p) { const int i = (int) p; const float f = p - (float) i; const float a = at (i); return a + f * (at (i + 1) - a); };
+        double e = 0, m = 0;
+        for (int i = 0; i < w; ++i)
+        {
+            const float a = at (i), b = rd (i + T), c = rd (i + q), d = rd (i + T + q); const float y = a - b - c + d;
+            e += y * y; m += a * a + b * b + c * c + d * d;
+        }
+        return m > 1e-12 ? (float) (e / m) : 1.0f;
+    }
+
+    // quinte ecartee par un peigne : la fondamentale continue-t-elle sans rupture a travers l'attaque ?
+    bool rootContinues (float T) const
+    {
+        const float q = T * 2.0f / 3.0f; const int L = (int) (0.5f * T), b0 = sinceOnsetDec - 1 - (int) q - 8;
+        if (b0 - L < 0) return false;
+        auto rd = [this] (float p) { const int i = (int) p; const float f = p - (float) i; const float a = at (i); return a + f * (at (i + 1) - a); };
+        double r = 0, m = 0;
+        for (int i = 0; i < L; ++i)
+        {
+            const float a = at (b0 - i) - rd (b0 - i + q), b = rd (b0 - i + 2 * T) - rd (b0 - i + 2 * T + q);
+            r += a * b; m += a * a + b * b;
+        }
+        return m > 1e-12 && 2 * r / m > 0.80;
+    }
+
+    // la corde a-t-elle vraiment ete rejouee ? coh : ressemblance entre ce qui suit l'attaque et la periode d'avant (proche de 1 si
+    // la vibration continue : bruit de frette, glisse) ; ratio : energie apres / avant (faible si la corde vient d'etre etouffee)
+    void continuity (float& coh, float& ratio) const
+    {
+        const int S = std::min (sinceOnsetDec, 2000); const float T = lastTau; const int L = std::min ((int) T, S);
+        auto rd = [this] (float p) { const int i = (int) p; const float f = p - (float) i; const float a = at (i); return a + f * (at (i + 1) - a); };
+        coh = 0;
+        for (int k = 1; k <= 2; ++k)
+        {
+            double r = 0, m = 0;
+            for (int i = 0; i < L; ++i) { const float a = at (S - 1 - i), b = rd (S - 1 - i + T * k); r += a * b; m += a * a + b * b; }
+            coh = std::max (coh, m > 1e-12 ? (float) (2 * r / m) : 0.0f);
+        }
+        double e1 = 0, e0 = 0; const int P = (int) T;
+        for (int i = 0; i < P; ++i) { e1 += at (i) * at (i); e0 += at (S + i) * at (S + i); }
+        ratio = (float) ((e1 + 1e-12) / (e0 + 1e-12));
     }
 
     // part d'energie qui reste apres un peigne de periode tau sur une fenetre de w echantillons (derniers echantillons)
@@ -376,7 +551,7 @@ public:
 private:
     void startNote (int c, float med, int sample, const Settings& s, Event* ev, int& nEv)
     {
-        note = c; noteAge = 0;
+        note = c; heldChord = isChord; detectedMidi = med;
         notePeriod = (float) (fsd / (440.0 * std::pow (2.0, (c - 69) / 12.0)));     // periode de la note juste
         const int out = std::clamp (c + effectiveTranspose (s), 0, 127);
         // velocite : crete des 30 premieres ms au-dessus du seuil (36 dB de dynamique)
@@ -406,8 +581,11 @@ private:
     }
 
     double fs = 48000.0, fsd = 8000.0;
-    bool onsetStrong = false;
-    float prevIn = 0.0f, fastD = 0.0f, slowD = 0.0f, dPrev1 = 0.0f, dPrev2 = 0.0f;
+    PickDetector picks;
+    float envHist[32] {}; int envPos = 0;
+    bool isChord = false, heldChord = false; int ringRoot = -1;
+    static constexpr int recent = 18;                                // x 2,5 ms = 45 ms
+    Biquad hfHp; float hfE = 0, hfBlock = 0, hfPrev = 0, hfHist[recent + 2] {}, enHist[recent + 2] {}, enPrev = 0, enBlock = 0; int hfCount = 0;
     int decim = 6, decCount = 0, hopCount = 0, writePos = 0;
     Biquad hp, lp[3];
     float ring[ringSize] {};
@@ -418,14 +596,14 @@ private:
     static constexpr int maxKeys = 64;
     int keyIdx[maxKeys] {};
 
-    float fastPrev1 = 0.0f, fastPrev2 = 0.0f, fastE = 0.0f, slowE = 0.0f; int snapCount = 0;
+    float fastE = 0.0f;
     float env = 0.0f, onsetPeak = -120.0f;
     int gateLowTime = 0, onsetAge = 1 << 20;
     bool onsetFlag = false;
     static constexpr int histMax = 16;
     float hist[histMax] {};
     int histCount = 0, candNote = -1, candCount = 0;
-    int note = -1, sentChannel = 1, rpnSentFor = -1, noteAge = 0, lastTop = 0;
+    int note = -1, sentChannel = 1, rpnSentFor = -1, lastTop = 0;
     float notePeriod = 0.0f, lastTau = 0.0f;
     float bendSm = 0.0f;
 };
