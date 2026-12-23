@@ -1,5 +1,11 @@
 # Omi - historique des modifications
 
+## 1.0.13 (23 déc. 2026)
+- Play feel : Fast par défaut (environ 4 ms de moins que Normal). Normal et Stable restent au clic droit.
+- Lowest MIDI note out : nouveau choix G#0 (basse 5 cordes accordée en Sol#), par défaut. Off, E1, B0 et A0 restent disponibles.
+- Lowest note : nouveau choix G#1 (7 cordes en Sol#). Avec TRANS à -12, la corde grave de la guitare envoie G#0.
+- Les projets déjà enregistrés gardent leurs réglages.
+
 ## 1.0.12 (23 déc. 2026)
 - Rythmiques rapides : les coups de médiator répétés sur la même note (doubles croches, gallop, palm mute) sont tous suivis. Une note peut être rejouée toutes les 45 ms ; avant, une ré-attaque à moins de 120 ms était ignorée (une note sur deux en doubles croches).
 - Nouvelle détection des attaques : énergie, aigus et 7 bandes de fréquences surveillées en même temps, y compris sur une corde qui sonne encore.

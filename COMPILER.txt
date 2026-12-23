@@ -1,7 +1,7 @@
-OMI 1.0.12 - NINE HANDS | DSP - compiler en local
+OMI 1.0.13 - NINE HANDS | DSP - compiler en local
 =================================================
 
-Ce dossier contient toutes les sources d'Omi 1.0.12 (code, visuels, polices, scripts de la façade et de la notice).
+Ce dossier contient toutes les sources d'Omi 1.0.13 (code, visuels, polices, scripts de la façade et de la notice).
 
 Windows
   1. Installez Visual Studio 2022 (charge de travail « Développement Desktop en C++ ») et CMake 3.22 ou plus.
