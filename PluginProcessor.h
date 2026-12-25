@@ -95,7 +95,7 @@ public:
     std::atomic<bool>  uiGate { false };
     std::atomic<bool>  uiOnItem { false };         // lecture sur un clip MIDI : le MIDI en direct se tait
 
-    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, le temps de la session
     std::atomic<int> currentPreset { 0 };
     std::atomic<int> presetCounter { 0 };
     NineHandsPresets::Library presets { JucePlugin_Name, [this] (juce::XmlElement& x) { writePreset (x); }, [this] (const juce::XmlElement& x) { readPreset (x); },

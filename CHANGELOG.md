@@ -1,5 +1,8 @@
 # Omi - historique des modifications
 
+## 1.4.1 (25 déc. 2026)
+- Une taille de fenêtre changée à la main (menu Plugin Size ou coin tiré à la souris) vaut tant que la session est ouverte, même si la fenêtre est fermée puis rouverte. Elle n'est plus enregistrée : à la réouverture du projet, la fenêtre est à la taille par défaut.
+
 ## 1.4.0 (25 déc. 2026)
 - Enregistrement dans la piste MIDI : à la fin de chaque prise, Omi convertit l'audio enregistré en notes et pose un clip MIDI sur la piste de l'instrument, aux mêmes bornes que le clip audio. Notes, longueurs, vélocités et bends se retouchent ensuite dans l'éditeur MIDI.
 - Le clip est plus précis que le MIDI en direct : la prise est relue en entier, chaque note commence au coup de médiator, sans délai de détection, et s'arrête quand la corde est étouffée.
