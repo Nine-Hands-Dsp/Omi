@@ -43,7 +43,7 @@ const OmiAudioProcessor::LearnDef& OmiAudioProcessor::learnDef (int i)
         { "bend",   "Bend",       learnContinuous },
         { "trans",  "Trans",      learnContinuous },
         { "active", "Footswitch", learnFootswitch },
-        { "thru",   "Dry guitar", learnFootswitch },   // parametre « Guitar Audio » : 0 = Thru (dry entendu), 1 = Mute
+        { "thru",   "Dry Guitar", learnFootswitch },   // parametre « Guitar Audio » : 0 = Thru (dry entendu), 1 = Mute
     };
     return defs[jlimit (0, numLearn - 1, i)];
 }

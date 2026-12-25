@@ -8,7 +8,7 @@
 #include "NineHandsPresets.h"
 
 //==============================================================================
-// OMI (NINE HANDS | DSP) - convertisseur guitare -> MIDI (monophonique), voir README.md et OmiDSP.h.
+// OMI (NINE HANDS | DSP) - convertisseur guitare -> MIDI (monophonique), voir OmiDSP.h.
 // Effet VST3 a sortie MIDI : dans Reaper, envoi de la piste guitare vers la piste du VST de basse (Audio : None, MIDI : All).
 //==============================================================================
 
@@ -17,7 +17,7 @@ struct OmiPreset
     const char* name;
     float sens, dyn;      // sens en dB, dyn 0..10
     int bend, trans;      // bend : index de plage (0 = chromatique), trans en demi-tons
-    int lowest;           // Lowest note (index de lowestNames), -1 = inchange
+    int lowest;           // Lowest Note (index de lowestNames), -1 = inchange
 };
 
 class OmiAudioProcessor : public juce::AudioProcessor,

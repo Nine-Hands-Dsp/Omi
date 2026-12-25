@@ -42,8 +42,8 @@ int main (int argc, char** argv)
 
     int ok = 0, tot = 0;
     auto check = [&] (const char* what, bool good) { ++tot; if (good) ++ok; std::printf ("%s : %s\n", what, good ? "ok" : "ERREUR"); };
-    check ("defaut Play feel = Fast", proc.rawAt (OmiAudioProcessor::rFeel) == 0.0f);
-    check ("defaut Lowest MIDI note out = G#0", OmiAudioProcessor::foldNote ((int) proc.rawAt (OmiAudioProcessor::rFold)) == 20);
+    check ("defaut Play Feel = Fast", proc.rawAt (OmiAudioProcessor::rFeel) == 0.0f);
+    check ("defaut Lowest MIDI Note Out = G#0", OmiAudioProcessor::foldNote ((int) proc.rawAt (OmiAudioProcessor::rFold)) == 20);
     {
         // un projet enregistre avec d'autres reglages les retrouve
         OmiAudioProcessor a, b; MemoryBlock mb;
@@ -77,6 +77,7 @@ int main (int argc, char** argv)
         oed->setScaledHeight (height);
         oed->forceRenderScale (2.0f);
         int cnt = 0, last = -1;
+        for (int k = 0; note > 0 && k < 4; ++k) { play (note, 0.6, 0.4f, cnt, last); silence (0.12); }      // Omi apprend la corde
         if (note > 0) play (note, 0.25, 0.4f, cnt, last); else silence (0.2);
         for (int i = 0; i < 20; ++i) oed->tickForCapture();
         if (status) proc.setParamValue ("sens", -44.0f);
@@ -87,15 +88,15 @@ int main (int argc, char** argv)
         std::printf ("%s (%d x %d)\n", f.getFullPathName().toRawUTF8(), img.getWidth(), img.getHeight());
     };
     proc.applyFactoryPreset (2);
-    shot ("omi_note", OmiAudioProcessorEditor::refH, 31, false);
-    shot ("omi_default", OmiAudioProcessorEditor::defaultH, 28, false);
-    shot ("omi_status", OmiAudioProcessorEditor::refH, 26, true);
+    shot ("omi_note", OmiAudioProcessorEditor::refH, 32, false);
+    shot ("omi_default", OmiAudioProcessorEditor::defaultH, 37, false);
+    shot ("omi_status", OmiAudioProcessorEditor::refH, 39, true);
     proc.setParamValue ("active", 0.0f);
     shot ("omi_bypass", OmiAudioProcessorEditor::refH, 0, false);
     proc.setParamValue ("active", 1.0f);
     {
         oed->setScaledHeight (900); oed->forceRenderScale (2.0f);
-        int c = 0, l = 0; proc.applyFactoryPreset (2); play (31, 0.25, 0.4f, c, l);
+        int c = 0, l = 0; proc.applyFactoryPreset (2); play (32, 0.25, 0.4f, c, l);
         for (int i = 0; i < 20; ++i) oed->tickForCapture();
         pump (12);
         auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1800.0f / (float) ed->getHeight());

@@ -1,5 +1,16 @@
 # Omi - historique des modifications
 
+## 1.2.0 (25 déc. 2026)
+- Hauteur des notes : juste dès l'attaque, même sur une corde grave et détendue qui monte sous le coup de médiator. Avant, la note partait souvent un demi-ton trop haut.
+- Rapidité : les notes partent environ 10 ms plus tôt en Fast (G#1 : 23 ms au lieu de 36, D2 : 17 au lieu de 26, A2 : 13 au lieu de 22).
+- Bends, vibratos et glissements : la hauteur suit la corde avec environ 6 ms de retard au lieu de 23, à quelques cents près, y compris en accordage grave. Une note tenue sans bend est envoyée exactement juste.
+- BEND : toute la plage choisie sert vraiment ; un bend d'un ton en ±2 ne relance plus la note.
+- Power chords graves : la fondamentale est reconnue beaucoup plus souvent, et plus vite.
+- Moins de notes doublées quand le médiator touche la corde juste avant de la pincer.
+- Hammer-ons, pull-offs et slides en CHROMA : suivis en environ 30 ms au lieu de 48, presque plus aucun de manqué.
+- Octave jouée juste après une corde grave étouffée : mieux reconnue.
+- Ce qu'Omi a appris de vos cordes est gardé tant que le projet reste ouvert.
+
 ## 1.1.0 (25 déc. 2026)
 - Presets dans un dossier : Load User Preset, Save User Preset et Preset Folder (clic sur la barre de presets ou clic droit) enregistrent et chargent autant de presets que voulu dans le dossier choisi, sous-dossiers compris. Un dossier par pédale, ou un seul pour toutes les pédales.
 - Les anciens presets User 1 à 9 sont repris automatiquement dans ce dossier.
