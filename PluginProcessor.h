@@ -6,6 +6,7 @@
 #include "OmiDSP.h"
 #include "ReaperBridge.h"
 #include "NineHandsPresets.h"
+#include "NineHandsSize.h"
 
 //==============================================================================
 // OMI (NINE HANDS | DSP) - convertisseur guitare -> MIDI (monophonique), voir OmiDSP.h.
@@ -92,7 +93,7 @@ public:
     std::atomic<int>   uiOutNote { -1 }, uiOutVel { 0 }, uiBend { 8192 }, uiNoteCounter { 0 };
     std::atomic<bool>  uiGate { false };
 
-    std::atomic<int> uiSizeIdx { -1 };
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
     std::atomic<int> currentPreset { 0 };
     std::atomic<int> presetCounter { 0 };
     NineHandsPresets::Library presets { JucePlugin_Name, [this] (juce::XmlElement& x) { writePreset (x); }, [this] (const juce::XmlElement& x) { readPreset (x); },

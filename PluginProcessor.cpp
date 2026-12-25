@@ -363,7 +363,7 @@ void OmiAudioProcessor::getStateInformation (MemoryBlock& dest)
     presets.store (state);
     for (int i = 0; i < numLearn; ++i)
         state.setProperty (String ("cc_") + learnDef (i).id, ccMap[i].load(), nullptr);
-    if (auto xml = state.createXml()) copyXmlToBinary (*xml, dest);
+    if (auto xml = state.createXml()) { ownSize.save (*xml); copyXmlToBinary (*xml, dest); }
 }
 
 void OmiAudioProcessor::setStateInformation (const void* data, int size)
@@ -371,6 +371,7 @@ void OmiAudioProcessor::setStateInformation (const void* data, int size)
     if (auto xml = getXmlFromBinary (data, size))
         if (xml->hasTagName (apvts.state.getType()))
         {
+            ownSize.load (*xml);
             auto state = ValueTree::fromXml (*xml);
             currentPreset = presets.restore (state, (int) state.getProperty ("currentPreset", 0));
             for (int i = 0; i < numLearn; ++i)
