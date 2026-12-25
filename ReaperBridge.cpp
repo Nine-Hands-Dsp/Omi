@@ -60,6 +60,9 @@ struct ReaperBridge::Impl
     int    (*CountTracks) (void*) = nullptr;
     bool   (*EnumInstalledFX) (int, const char**, const char**) = nullptr;
     bool   (*SetMediaTrackInfo_Value) (void*, const char*, double) = nullptr;
+    double (*GetTrackSendInfo_Value) (void*, int, int, const char*) = nullptr;
+    int    (*TrackFX_GetInstrument) (void*) = nullptr;
+    void   (*InsertTrackInProject) (void*, int, int) = nullptr;
 
     // choix de l'instrument par la fenetre de REAPER (Insert > Virtual instrument on new track) : la piste qu'elle cree
     // est reperee puis reliee a Omi (receive MIDI) des qu'elle apparait
@@ -71,7 +74,7 @@ struct ReaperBridge::Impl
     void hideWindows (void* t)
     {
         TrackFX_Show (t, 0, 0);                                  // fenetre de la chaine FX : fermee
-        if (TrackFX_GetCount (t) > 0) TrackFX_Show (t, 0, 3);    // fenetre de l'instrument (Kontakt...) : ouverte, flottante
+        if (TrackFX_GetCount (t) > 0) TrackFX_Show (t, 0, 3);    // fenetre de l'instrument : ouverte, flottante
     }
 
     template <typename F> void get (F& f, const char* name)
@@ -88,6 +91,14 @@ struct ReaperBridge::Impl
     }
     void* track() const   { return host != nullptr ? host->getReaperParent (1) : nullptr; }
     void* project() const { return host != nullptr ? host->getReaperParent (3) : nullptr; }
+
+    // envoi n° i de la piste : vers une piste MIDI (MIDI seul, ou son + MIDI vers une piste qui porte un instrument)
+    bool midiSend (void* src, int i, void* dst) const
+    {
+        if (GetTrackSendInfo_Value == nullptr) return true;
+        if (((int) GetTrackSendInfo_Value (src, 0, i, "I_MIDIFLAGS") & 31) == 31) return false;                       // MIDI coupe sur cet envoi
+        return GetTrackSendInfo_Value (src, 0, i, "I_SRCCHAN") < 0.0 || TrackFX_GetInstrument == nullptr || TrackFX_GetInstrument (dst) >= 0;
+    }
 
     juce::String trackName (void* tr) const
     {
@@ -143,6 +154,9 @@ void ReaperBridge::setHost (void* p)
     m.get (m.CountTracks, "CountTracks");
     m.get (m.EnumInstalledFX, "EnumInstalledFX");
     m.get (m.SetMediaTrackInfo_Value, "SetMediaTrackInfo_Value");
+    m.get (m.GetTrackSendInfo_Value, "GetTrackSendInfo_Value");
+    m.get (m.TrackFX_GetInstrument, "TrackFX_GetInstrument");
+    m.get (m.InsertTrackInProject, "InsertTrackInProject");
    #else
     juce::ignoreUnused (p);
    #endif
@@ -168,7 +182,8 @@ juce::Array<ReaperBridge::Target> ReaperBridge::receivers() const
     for (int i = 0; i < n; ++i)
         if (void* dst = m.GetSetTrackSendInfo (src, 0, i, "P_DESTTRACK", nullptr))
         {
-            Target t;
+            if (! m.midiSend (src, i, dst)) continue;
+            Target t; t.track = dst;
             t.trackName = m.trackName (dst);
             if (t.trackName.isEmpty()) t.trackName = "Track " + juce::String ((int) m.GetMediaTrackInfo_Value (dst, "IP_TRACKNUMBER"));
             if (m.TrackFX_GetCount (dst) > 0) t.instrument = m.fxName (dst, 0);
@@ -299,16 +314,62 @@ void ReaperBridge::poll()
 void ReaperBridge::showReceiver (int index)
 {
    #if JucePlugin_Build_VST3
-    if (! available()) return;
+    const auto all = receivers();
+    if (index < 0 || index >= all.size()) return;
     auto& m = *impl;
-    void* src = m.track();
-    void* dst = m.GetSetTrackSendInfo (src, 0, index, "P_DESTTRACK", nullptr);
-    if (dst == nullptr) return;
+    void* dst = all.getReference (index).track;
     m.SetOnlyTrackSelected (dst);
     if (m.TrackFX_GetCount (dst) > 0) m.TrackFX_Show (dst, 0, 3);
     else                              m.TrackFX_Show (dst, 0, 1);
    #else
     juce::ignoreUnused (index);
+   #endif
+}
+
+void* ReaperBridge::createMidiTrack()
+{
+   #if JucePlugin_Build_VST3
+    if (! available()) return nullptr;
+    auto& m = *impl;
+    void* src = m.track(); void* proj = m.project();
+    const int number = (int) m.GetMediaTrackInfo_Value (src, "IP_TRACKNUMBER");
+    if (number <= 0) return nullptr;
+    if (m.InsertTrackInProject) m.InsertTrackInProject (proj, number, 1);
+    else                        m.InsertTrackAtIndex (number, true);
+    void* dst = m.GetTrack (proj, number);
+    if (dst == nullptr || dst == src) return nullptr;
+    wire (src, dst);
+    if (m.TrackList_AdjustWindows) m.TrackList_AdjustWindows (false);
+    return dst;
+   #else
+    return nullptr;
+   #endif
+}
+
+void* ReaperBridge::function (const char* name) const
+{
+   #if JucePlugin_Build_VST3
+    return impl->host != nullptr ? impl->host->getReaperApi (name) : nullptr;
+   #else
+    juce::ignoreUnused (name); return nullptr;
+   #endif
+}
+
+void* ReaperBridge::track() const
+{
+   #if JucePlugin_Build_VST3
+    return impl->track();
+   #else
+    return nullptr;
+   #endif
+}
+
+void* ReaperBridge::project() const
+{
+   #if JucePlugin_Build_VST3
+    return impl->project();
+   #else
+    return nullptr;
    #endif
 }
 

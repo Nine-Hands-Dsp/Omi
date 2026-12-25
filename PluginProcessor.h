@@ -5,6 +5,7 @@
 #include <atomic>
 #include "OmiDSP.h"
 #include "ReaperBridge.h"
+#include "TakeToMidi.h"
 #include "NineHandsPresets.h"
 #include "NineHandsSize.h"
 
@@ -92,6 +93,7 @@ public:
     std::atomic<float> uiDetected { -1.0f }, uiClarity { 0.0f }, uiLevelDb { -120.0f };
     std::atomic<int>   uiOutNote { -1 }, uiOutVel { 0 }, uiBend { 8192 }, uiNoteCounter { 0 };
     std::atomic<bool>  uiGate { false };
+    std::atomic<bool>  uiOnItem { false };         // lecture sur un clip MIDI : le MIDI en direct se tait
 
     NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
     std::atomic<int> currentPreset { 0 };
@@ -114,6 +116,8 @@ public:
 
     // REAPER : creation de la piste d'instrument qui recoit le MIDI d'Omi
     omi::ReaperBridge reaperBridge;
+    omi::TakeToMidi takes { reaperBridge };        // clips MIDI crees a partir des prises audio
+    omi::Settings settingsNow() const;
     bool restoredFromState = false;
     int pollTicks = 0;
     std::atomic<bool> chooserRequested { false };   // insertion : la fenetre d'Omi propose le choix de l'instrument

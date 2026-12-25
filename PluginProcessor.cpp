@@ -70,6 +70,7 @@ OmiAudioProcessor::OmiAudioProcessor()
     for (int i = 0; i < numRaw; ++i) rawPtr[i] = apvts.getRawParameterValue (rawIds[i]);
     for (int i = 0; i < numQueued; ++i) { pendingValue[i] = 0.0f; pendingSet[i] = false; }
     resetMidiMap();
+    takes.settings = [this] { return settingsNow(); };
     startTimerHz (60);
 }
 
@@ -134,6 +135,8 @@ void OmiAudioProcessor::timerCallback()
         if (pendingSet[i].exchange (false, std::memory_order_acquire))
             if (auto* prm = apvts.getParameter (learnDef (i).id))
                 prm->setValueNotifyingHost (prm->convertTo0to1 (pendingValue[i].load (std::memory_order_relaxed)));
+
+    takes.tick();          // REAPER : fin d'un enregistrement -> clip MIDI dans la piste MIDI
 
     // REAPER : Omi vient d'etre insere (pas recharge avec un projet) -> la piste d'instrument est creee d'office,
     // avec le dernier instrument utilise s'il est connu, sinon le navigateur d'effets s'ouvre pour le choisir
@@ -248,6 +251,22 @@ void OmiAudioProcessor::handleAsyncUpdate()
 }
 
 //==============================================================================
+omi::Settings OmiAudioProcessor::settingsNow() const
+{
+    omi::Settings s;
+    s.sensDb    = rawAt (rSens);
+    s.dyn       = rawAt (rDyn) / 10.0f;
+    s.bendRange = bendSemis (roundToInt (rawAt (rBend)));
+    s.transpose = roundToInt (rawAt (rTrans));
+    s.feel      = jlimit (0, 2, roundToInt (rawAt (rFeel)));
+    s.channel   = jlimit (1, 16, roundToInt (rawAt (rChannel)));
+    s.lowestHz  = lowestHz (roundToInt (rawAt (rLowest)));
+    s.minOut    = foldNote (roundToInt (rawAt (rFold)));
+    s.active    = rawAt (rActive) > 0.5f;
+    s.octaveHold = rawAt (rOctHold) > 0.5f;
+    return s;
+}
+
 void OmiAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
 {
     ScopedNoDenormals noDenormals;
@@ -260,17 +279,22 @@ void OmiAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
     for (int c = getTotalNumInputChannels(); c < getTotalNumOutputChannels(); ++c)
         buffer.clear (c, 0, n);
 
-    omi::Settings s;
-    s.sensDb    = rawAt (rSens);
-    s.dyn       = rawAt (rDyn) / 10.0f;
-    s.bendRange = bendSemis (roundToInt (rawAt (rBend)));
-    s.transpose = roundToInt (rawAt (rTrans));
-    s.feel      = jlimit (0, 2, roundToInt (rawAt (rFeel)));
-    s.channel   = jlimit (1, 16, roundToInt (rawAt (rChannel)));
-    s.lowestHz  = lowestHz (roundToInt (rawAt (rLowest)));
-    s.minOut    = foldNote (roundToInt (rawAt (rFold)));
-    s.active    = rawAt (rActive) > 0.5f;
-    s.octaveHold = rawAt (rOctHold) > 0.5f;
+    omi::Settings s = settingsNow();
+    const bool on = s.active;                 // footswitch
+
+    // position de lecture : la ou un clip MIDI joue deja les notes, le MIDI en direct se tait (note en cours arretee)
+    double seconds = 0.0; bool playing = false, timed = false;
+    if (auto* head = getPlayHead())
+        if (const auto position = head->getPosition())
+        {
+            playing = position->getIsPlaying();
+            if (const auto t = position->getTimeInSeconds()) { seconds = *t; timed = true; }
+        }
+    takes.heard (on, timed, seconds);
+    const bool onItem = playing && timed && takes.itemPlays (seconds);
+    if (onItem) s.active = false;
+    uiOnItem.store (onItem, std::memory_order_relaxed);
+    if (takes.hushOnce() && tracker.sentNote < 0) midi.addEvent (MidiMessage::allNotesOff (s.channel), 0);
 
     // changement de canal : la note en cours est coupee sur l'ancien canal
     if (s.channel != lastChannel) { midi.addEvent (MidiMessage::allNotesOff (lastChannel), 0); lastChannel = s.channel; }
@@ -306,8 +330,8 @@ void OmiAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
             }
         }
     }
-    if (! s.active && wasActive) midi.addEvent (MidiMessage::allNotesOff (s.channel), 0);   // footswitch : aucune note bloquee
-    wasActive = s.active;
+    if (! on && wasActive) midi.addEvent (MidiMessage::allNotesOff (s.channel), 0);   // footswitch : aucune note bloquee
+    wasActive = on;
 
     if (rawAt (rThru) > 0.5f) buffer.clear();            // Guitar Audio : Mute
 
@@ -361,6 +385,8 @@ void OmiAudioProcessor::getStateInformation (MemoryBlock& dest)
     auto state = apvts.copyState();
     state.setProperty ("currentPreset", currentPreset.load(), nullptr);
     presets.store (state);
+    state.setProperty ("midiItems", takes.recordItems ? 1 : 0, nullptr);
+    state.setProperty ("midiItemsFirst", takes.itemsFirst ? 1 : 0, nullptr);
     for (int i = 0; i < numLearn; ++i)
         state.setProperty (String ("cc_") + learnDef (i).id, ccMap[i].load(), nullptr);
     if (auto xml = state.createXml()) { ownSize.save (*xml); copyXmlToBinary (*xml, dest); }
@@ -374,6 +400,8 @@ void OmiAudioProcessor::setStateInformation (const void* data, int size)
             ownSize.load (*xml);
             auto state = ValueTree::fromXml (*xml);
             currentPreset = presets.restore (state, (int) state.getProperty ("currentPreset", 0));
+            takes.recordItems = (int) state.getProperty ("midiItems", 1) != 0;
+            takes.itemsFirst  = (int) state.getProperty ("midiItemsFirst", 1) != 0;
             for (int i = 0; i < numLearn; ++i)
                 ccMap[i].store (jlimit (-1, 127, (int) state.getProperty (String ("cc_") + learnDef (i).id, -1)));
             apvts.replaceState (state);

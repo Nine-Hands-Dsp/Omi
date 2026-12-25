@@ -252,10 +252,10 @@ float OmiAudioProcessorEditor::physicalScale() const
 void OmiAudioProcessorEditor::showStatus() { statusUntil = Time::getMillisecondCounterHiRes() + 2500.0; }
 
 // message bref a la place du nom du preset
-void OmiAudioProcessorEditor::say (const String& text)
+void OmiAudioProcessorEditor::say (const String& text, double ms)
 {
     learnLine = text;
-    learnLineUntil = statusUntil = Time::getMillisecondCounterHiRes() + 1800.0;
+    learnLineUntil = statusUntil = Time::getMillisecondCounterHiRes() + ms;
     lastPresetCounter = proc.presetCounter.load();
 }
 
@@ -402,6 +402,12 @@ void OmiAudioProcessorEditor::timerCallback()
         learnLineUntil = now + 200.0;
         statusUntil = jmax (statusUntil, now + 200.0);
     }
+    // prise convertie en clip MIDI : avancement, puis resultat
+    const int converted = proc.takes.percent();
+    if (converted >= 0) say ("Audio to MIDI  " + String (converted / 5 * 5) + " %", 300.0);
+    const auto made = proc.takes.takeMessage();
+    if (made.isNotEmpty()) say (made, 5000.0);
+
     const int mc = proc.midiCounter.load();
     if (mc != lastMidiCount) { lastMidiCount = mc; midiFlash = 8; }
     if (midiFlash > 0) --midiFlash;
@@ -458,6 +464,8 @@ void OmiAudioProcessorEditor::timerCallback()
     s.bendIdx = roundToInt (proc.rawAt (OmiAudioProcessor::rBend));
     s.active = active ? 1 : 0;
     s.dryOff = proc.rawAt (OmiAudioProcessor::rThru) > 0.5f ? 1 : 0;
+    s.rec = active && proc.takes.recording() ? 1 : 0;
+    s.onItem = proc.uiOnItem.load (std::memory_order_relaxed) ? 1 : 0;
     scr = s;
     if (! (scr == drawnScr)) { drawnScr = scr; askRepaint (scaled (layout::screenRect)); }
 
@@ -507,6 +515,12 @@ void OmiAudioProcessorEditor::drawScreen (Graphics& g)
     text ("IN", r.getX(), y0, 60.0f, 18.0f, Justification::centredLeft, scrGrey, font (true, 14.0f));
     if (s.dryOff)      // son de la guitare coupe : seul l'instrument est entendu
         text ("DRY OFF", r.getX() + 34.0f, y0, 130.0f, 18.0f, Justification::centredLeft, Colour (0xffffb45a), font (true, 14.0f));
+    if (s.rec)         // enregistrement en cours : un clip MIDI suivra
+    {
+        const Colour red (0xffff5a50); const float cx = r.getX() + half - 40.0f;
+        g.setColour (red); g.fillEllipse (cx, y0 + 4.5f, 9.0f, 9.0f);
+        text ("REC MIDI", cx + 15.0f, y0, 110.0f, 18.0f, Justification::centredLeft, red, font (true, 14.0f));
+    }
     text ("MIDI OUT  CH " + String (s.chan), r.getRight() - 220.0f, y0, 220.0f, 18.0f, Justification::centredRight, scrGrey, font (true, 14.0f));
 
     // note jouee
@@ -537,6 +551,11 @@ void OmiAudioProcessorEditor::drawScreen (Graphics& g)
     const float rx = r.getRight();
     if (! s.active)
         text ("BYPASS", rx - 200.0f, ny + 16.0f, 200.0f, 56.0f, Justification::centredRight, scrGrey, font (true, 38.0f));
+    else if (s.onItem)  // le clip MIDI joue ses notes, le MIDI en direct se tait
+    {
+        text ("MIDI ITEM", rx - 200.0f, ny + 16.0f, 200.0f, 56.0f, Justification::centredRight, scrCyan, font (true, 29.0f));
+        text ("LIVE MIDI OFF", rx - 240.0f, ny + 74.0f, 240.0f, 18.0f, Justification::centredRight, scrGrey, font (false, 14.0f));
+    }
     else if (s.outNote >= 0)
     {
         text (OmiAudioProcessor::noteName (s.outNote), rx - 210.0f, ny + 6.0f, 210.0f, 64.0f, Justification::centredRight, scrCyan, font (true, 54.0f));
@@ -850,6 +869,21 @@ void OmiAudioProcessorEditor::addReaperItems (PopupMenu& menu)
         menu.addItem (391, "Create MIDI Track With " + last.fromFirstOccurrenceOf (": ", false, false));
     menu.addItem (392, "Create The MIDI Track Automatically When Omi Is Inserted", true, omi::ReaperBridge::autoCreate());
     menu.addSeparator();
+    auto& takes = proc.takes;
+    if (takes.available())
+    {
+        menu.addItem (394, "Record A MIDI Item With Each Take", true, takes.recordItems);
+        menu.addItem (395, "MIDI Items Replace The Live MIDI On Playback", true, takes.itemsFirst);
+        auto count = [] (int n) { return n > 0 ? "  (" + String (n) + ")" : String(); };
+        const int selected = takes.audioItems (false), all = takes.audioItems (true);
+        if (takes.percent() >= 0) menu.addItem (398, "Stop The Conversion To MIDI");
+        else
+        {
+            menu.addItem (396, "Convert Selected Audio Items To MIDI" + count (selected), selected > 0);
+            menu.addItem (397, "Convert All Audio Items Of This Track To MIDI" + count (all), all > 0);
+        }
+        menu.addSeparator();
+    }
     menu.addItem (393, "Dry Guitar Sound (Uncheck = Instrument Only)", true, proc.rawAt (OmiAudioProcessor::rThru) < 0.5f);
     menu.addSeparator();
 }
@@ -868,6 +902,10 @@ bool OmiAudioProcessorEditor::handleReaperItem (int r)
         return true;
     }
     if (r == 392) { omi::ReaperBridge::setAutoCreate (! omi::ReaperBridge::autoCreate()); return true; }
+    if (r == 394) { proc.takes.recordItems = ! proc.takes.recordItems; say (proc.takes.recordItems ? "MIDI item with each take" : "No MIDI item with the takes"); return true; }
+    if (r == 395) { proc.takes.itemsFirst = ! proc.takes.itemsFirst; say (proc.takes.itemsFirst ? "MIDI items replace live MIDI" : "MIDI items + live MIDI"); return true; }
+    if (r == 396 || r == 397) { proc.takes.convert (r == 397); return true; }
+    if (r == 398) { proc.takes.cancel(); return true; }
     if (r >= 400 && r < 464) { rb.showReceiver (r - 400); return true; }
     return false;
 }

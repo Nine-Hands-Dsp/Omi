@@ -95,7 +95,7 @@ private:
     void handleMidiMenu (int r);
     void showPresetMenu();
     void stepPreset (int delta);
-    void say (const juce::String&);                         // message bref a la place du nom du preset
+    void say (const juce::String&, double ms = 1800.0);     // message bref a la place du nom du preset
     void rebuildCaches (float scale = 0.0f);
     float physicalScale() const;
     juce::Rectangle<int> scaled (juce::Rectangle<float> r) const;
@@ -130,10 +130,11 @@ private:
     // ecran : valeurs affichees (redessin seulement si elles changent)
     struct ScreenState
     {
-        int inNote = -1, cents = 0, outNote = -1, vel = 0, bend = 8192, level = 0, sens = 0, chan = 1, bendIdx = 0, active = 1, dryOff = 0;
+        int inNote = -1, cents = 0, outNote = -1, vel = 0, bend = 8192, level = 0, sens = 0, chan = 1, bendIdx = 0, active = 1, dryOff = 0, rec = 0, onItem = 0;
         bool operator== (const ScreenState& o) const
         { return inNote == o.inNote && cents == o.cents && outNote == o.outNote && vel == o.vel && bend == o.bend && level == o.level
-                 && sens == o.sens && chan == o.chan && bendIdx == o.bendIdx && active == o.active && dryOff == o.dryOff; }
+                 && sens == o.sens && chan == o.chan && bendIdx == o.bendIdx && active == o.active && dryOff == o.dryOff
+                 && rec == o.rec && onItem == o.onItem; }
     } scr, drawnScr;
     float meterDb = -120.0f, heldIn = -1.0f;
     int holdTicks = 0;

@@ -6,7 +6,7 @@ if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "" FORCE)
 endif()
 
-project(Omi VERSION 1.3.0)
+project(Omi VERSION 1.4.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -48,7 +48,7 @@ juce_add_plugin(Omi
   EDITOR_WANTS_KEYBOARD_FOCUS FALSE
   COPY_PLUGIN_AFTER_BUILD FALSE)
 
-target_sources(Omi PRIVATE PluginProcessor.cpp PluginEditor.cpp ReaperBridge.cpp)
+target_sources(Omi PRIVATE PluginProcessor.cpp PluginEditor.cpp ReaperBridge.cpp TakeToMidi.cpp)
 # en-tetes du SDK VST3 fournis par JUCE (interface IReaperHostApplication de REAPER, ReaperBridge.cpp)
 if(JUCE_DIR AND EXISTS "${JUCE_DIR}/CMakeLists.txt")
   set(OMI_JUCE_SRC "${JUCE_DIR}")

@@ -1,5 +1,16 @@
 # Omi - historique des modifications
 
+## 1.4.0 (25 déc. 2026)
+- Enregistrement dans la piste MIDI : à la fin de chaque prise, Omi convertit l'audio enregistré en notes et pose un clip MIDI sur la piste de l'instrument, aux mêmes bornes que le clip audio. Notes, longueurs, vélocités et bends se retouchent ensuite dans l'éditeur MIDI.
+- Le clip est plus précis que le MIDI en direct : la prise est relue en entier, chaque note commence au coup de médiator, sans délai de détection, et s'arrête quand la corde est étouffée.
+- En lecture, un clip MIDI remplace le MIDI en direct : jamais de notes doublées. L'écran affiche MIDI ITEM.
+- Nouvelle prise au même endroit : le clip précédent est remplacé ; s'il a été retouché, il est gardé, muet. Pendant la prise, les clips MIDI déjà là se taisent.
+- Audio déjà enregistré : Convert Selected Audio Items To MIDI et Convert All Audio Items Of This Track To MIDI (clic sur l'écran ou clic droit).
+- Footswitch : là où Omi était en BYPASS pendant la prise, le clip reste vide.
+- Écran : REC MIDI pendant l'enregistrement, puis l'avancement de la conversion et le nombre de notes.
+- Options au clic droit : Record A MIDI Item With Each Take et MIDI Items Replace The Live MIDI On Playback, enregistrées avec le projet.
+- Un envoi de son vers un bus (réverbe, groupe) n'est plus pris pour la piste MIDI.
+
 ## 1.3.0 (25 déc. 2026)
 - La fenêtre s'ouvre tout de suite à la bonne taille : la taille par défaut choisie, jamais une autre avant.
 - Une taille changée dans une fenêtre (menu Plugin Size ou coin tiré à la souris) est gardée, à la taille exacte, et enregistrée avec le projet.

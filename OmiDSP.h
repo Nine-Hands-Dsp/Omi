@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <vector>
 #include "OmiEarly.h"
 #include "OmiModel.h"
 
@@ -208,6 +209,14 @@ struct Settings
 // evenement MIDI produit (le processeur le place dans le MidiBuffer)
 struct Event { enum Type { NoteOn, NoteOff, Bend, Rpn } type; int sample, a, b; };
 
+// ce que le suivi a mesure : releve seulement pendant la conversion d'une prise enregistree (OmiTranscribe.h), jamais en jeu
+struct Trace
+{
+    struct Frame { long long at; float midi, clarity, span; };                 // hauteur sans la montee d'attaque ni l'ecart d'accord ; span : duree analysee
+    struct Start { long long at, attack; int note; float pitch; bool picked; };     // attack : instant du coup de mediator (picked) ; positions en echantillons
+    std::vector<Frame> frames; std::vector<Start> starts; std::vector<long long> stops;
+};
+
 class Tracker
 {
 public:
@@ -337,6 +346,8 @@ public:
         return t;
     }
 
+    Trace* trace = nullptr;                            // conversion d'une prise : ou noter les mesures (nul en jeu)
+
     // informations pour l'ecran (lues par l'interface)
     float detectedMidi = -1.0f, clarity = 0.0f, envDb = -120.0f;
     int sentNote = -1, lastVelocity = 0, lastBend = 8192;
@@ -408,7 +419,7 @@ private:
         }
         onsetFlag = false; histCount = 0;
         if (sentNote >= 0) stopNote (sample, s, ev, nEv);
-        startNote (n, midi, sample, s, ev, nEv);
+        startNote (n, midi, true, sample, s, ev, nEv);
         glide.attack (raw, energy, part);
     }
 
@@ -439,6 +450,7 @@ private:
         {
             if (sentNote >= 0) stopNote (sample, s, ev, nEv);
             if (note >= 0) glide.learn();
+            if (trace != nullptr && note >= 0) trace->stops.push_back (clock);
             note = -1; candNote = -1; candCount = 0; histCount = 0; detectedMidi = -1.0f; clarity = 0.0f;
             onsetFlag = false;
             return;
@@ -455,7 +467,7 @@ private:
             const int c = (ok && clar >= 0.5f) ? (int) std::lround (69.0f + 12.0f * std::log2 (f0 / 440.0f)) : note;
             onsetFlag = false; histCount = 0;
             if (sentNote >= 0) stopNote (sample, s, ev, nEv);
-            startNote (c, (float) c, sample, s, ev, nEv);
+            startNote (c, (float) c, true, sample, s, ev, nEv);
             return;
         }
         if (onsetFlag && note >= 0 && notePeriod + 2 > lastTop) return;   // la meme note est peut-etre rejouee : attendre de voir sa periode
@@ -467,6 +479,7 @@ private:
         if (onsetFlag || note < 0) glide.hit (energy);
         const float part = attackPart ((float) sinceOnsetDec, lastTau), midi = raw - glide.lift (raw, energy, part) - glide.tuning (raw);
         if (! onsetFlag && note >= 0 && clar > 0.85f && part < 0.35f) glide.add (raw, energy);
+        if (trace != nullptr) trace->frames.push_back ({ clock, midi, clar, (lastTau + std::max (0.012f * (float) fsd, window * lastTau)) * (float) decim });
 
         // mediane glissante des dernieres estimations
         const int histLen = s.feel == 0 ? 3 : (s.feel == 1 ? 5 : 7);
@@ -521,7 +534,7 @@ private:
                 const bool retrig = onsetFlag;
                 onsetFlag = false;
                 if (sentNote >= 0 && (retrig || c != note)) stopNote (sample, s, ev, nEv);
-                startNote (c, med, sample, s, ev, nEv);
+                startNote (c, med, retrig, sample, s, ev, nEv);
             }
             return;
         }
@@ -543,7 +556,7 @@ private:
         if (candCount >= need)
         {
             stopNote (sample, s, ev, nEv);
-            startNote (c, med, sample, s, ev, nEv);
+            startNote (c, med, false, sample, s, ev, nEv);
         }
     }
 
@@ -590,7 +603,7 @@ private:
         {
             if (++bendOver < 3) return;
             stopNote (sample, s, ev, nEv);                                                                     // plus large que la plage : nouvelle note
-            startNote ((int) std::lround (midi), midi, sample, s, ev, nEv);
+            startNote ((int) std::lround (midi), midi, false, sample, s, ev, nEv);
             return;
         }
         bendOver = 0;
@@ -809,8 +822,9 @@ private:
     }
 
     // ------------------------------------------------------------------ MIDI
-    void startNote (int c, float pitch, int sample, const Settings& s, Event* ev, int& nEv)
+    void startNote (int c, float pitch, bool fromPick, int sample, const Settings& s, Event* ev, int& nEv)
     {
+        if (trace != nullptr) trace->starts.push_back ({ clock, clock - (fromPick ? (long long) sinceOnsetDec * decim : 0), c, pitch, fromPick });
         glide.learn();
         for (int h = 7; h > 0; --h) recentNotes[h] = recentNotes[h - 1];
         recentNotes[0] = lastRaw;
