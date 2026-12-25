@@ -1,5 +1,4 @@
 #include "PluginProcessor.h"
-#include "NineHandsFolder.h"
 #include "PluginEditor.h"
 
 using namespace juce;
@@ -337,68 +336,31 @@ void OmiAudioProcessor::applyFactoryPreset (int index)
     setParamValue ("bend", (float) p.bend); setParamValue ("trans", (float) p.trans);
     if (p.lowest >= 0) setParamValue ("lowest", (float) p.lowest);
     currentPreset = jlimit (0, getNumFactoryPresets() - 1, index);
+    presets.noteFactory (currentPreset.load());
     ++presetCounter;
 }
 
-File OmiAudioProcessor::getUserPresetFile()
-{
-    return File::getSpecialLocation (File::userApplicationDataDirectory)
-             .getChildFile (nhd::folderName()).getChildFile ("Omi").getChildFile ("UserPresets.xml");
-}
 
 static const char* presetIds[] = { "sens", "dyn", "bend", "trans", "feel", "lowest", "fold", "octHold" };
 
-bool OmiAudioProcessor::saveUserPreset (int slot)
+void OmiAudioProcessor::writePreset (juce::XmlElement& x) const
 {
-    if (slot < 1 || slot > 9) return false;
-    auto file = getUserPresetFile();
-    file.getParentDirectory().createDirectory();
-    std::unique_ptr<XmlElement> root;
-    if (file.existsAsFile()) root = XmlDocument::parse (file);
-    if (root == nullptr || ! root->hasTagName ("UserPresets")) root = std::make_unique<XmlElement> ("UserPresets");
-    for (auto* e = root->getFirstChildElement(); e != nullptr; e = e->getNextElement())
-        if (e->getIntAttribute ("slot") == slot) { root->removeChildElement (e, true); break; }
-    auto* e = root->createNewChildElement ("Preset");
-    e->setAttribute ("slot", slot);
-    for (auto* id : presetIds) e->setAttribute (id, (double) raw (id));
-    const bool ok = root->writeTo (file);
-    if (ok) { currentPreset = 100 + slot; ++presetCounter; }
-    return ok;
+    for (auto* id : presetIds) x.setAttribute (id, (double) raw (id));
 }
 
-bool OmiAudioProcessor::loadUserPreset (int slot)
+void OmiAudioProcessor::readPreset (const juce::XmlElement& x)
 {
-    const auto file = getUserPresetFile();
-    if (! file.existsAsFile()) return false;
-    auto root = XmlDocument::parse (file);
-    if (root == nullptr) return false;
-    for (auto* e = root->getFirstChildElement(); e != nullptr; e = e->getNextElement())
-        if (e->getIntAttribute ("slot") == slot)
-        {
-            for (auto* id : presetIds)
-                if (e->hasAttribute (id)) setParamValue (id, (float) e->getDoubleAttribute (id));
-            currentPreset = 100 + slot; ++presetCounter;
-            return true;
-        }
-    return false;
+    for (auto* id : presetIds)
+        if (x.hasAttribute (id)) setParamValue (id, (float) x.getDoubleAttribute (id));
 }
 
-bool OmiAudioProcessor::hasUserPreset (int slot) const
-{
-    const auto file = getUserPresetFile();
-    if (! file.existsAsFile()) return false;
-    if (auto root = XmlDocument::parse (file))
-        for (auto* e = root->getFirstChildElement(); e != nullptr; e = e->getNextElement())
-            if (e->getIntAttribute ("slot") == slot) return true;
-    return false;
-}
 
 //==============================================================================
 void OmiAudioProcessor::getStateInformation (MemoryBlock& dest)
 {
     auto state = apvts.copyState();
     state.setProperty ("currentPreset", currentPreset.load(), nullptr);
-    state.setProperty ("uiSize", uiSizeIdx.load(), nullptr);
+    presets.store (state);
     for (int i = 0; i < numLearn; ++i)
         state.setProperty (String ("cc_") + learnDef (i).id, ccMap[i].load(), nullptr);
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, dest);
@@ -410,9 +372,7 @@ void OmiAudioProcessor::setStateInformation (const void* data, int size)
         if (xml->hasTagName (apvts.state.getType()))
         {
             auto state = ValueTree::fromXml (*xml);
-            currentPreset = (int) state.getProperty ("currentPreset", 0);
-            uiSizeIdx = jlimit (-1, 2, (int) state.getProperty ("uiSize", -1));
-            uiSizeIdx = -1;   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
+            currentPreset = presets.restore (state, (int) state.getProperty ("currentPreset", 0));
             for (int i = 0; i < numLearn; ++i)
                 ccMap[i].store (jlimit (-1, 127, (int) state.getProperty (String ("cc_") + learnDef (i).id, -1)));
             apvts.replaceState (state);

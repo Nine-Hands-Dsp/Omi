@@ -1,5 +1,5 @@
 @echo off
-rem Omi 1.0.13 (NINE HANDS | DSP) - compilation locale Windows
+rem Omi 1.1.0 (NINE HANDS | DSP) - compilation locale Windows
 rem Necessite : Visual Studio 2022 (charge de travail "Developpement Desktop en C++") et CMake 3.22 ou plus.
 rem JUCE 8.0.15 est telecharge automatiquement au premier lancement (connexion internet necessaire),
 rem ou utilisez une copie locale : Compiler_Windows.bat C:\chemin\vers\JUCE

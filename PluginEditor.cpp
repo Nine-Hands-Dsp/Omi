@@ -1,7 +1,6 @@
 #include "PluginEditor.h"
 #include "BinaryData.h"
 #include "Layout.h"
-#include "WigaWindowSize.h"
 #include <map>
 
 using namespace juce;
@@ -177,7 +176,7 @@ OmiAudioProcessorEditor::OmiAudioProcessorEditor (OmiAudioProcessor& p)
     glowPc = NineHandsGlow::percent (JucePlugin_Name);
     setLookAndFeel (&menuLnf);             // menus (et sous-menus) au design d'Octopus
 
-    // potards : seul le repere (et son ombre) tourne, avec flou de mouvement ; le potard photo est dans le fond
+    // potards : seul le repere (et son ombre) tourne, toujours net ; le potard photo est dans le fond
     nh::Knob::Layers L;
     L.marker = ImageCache::getFromMemory (BinaryData::knob_marker_png, BinaryData::knob_marker_pngSize);
     L.shadow = ImageCache::getFromMemory (BinaryData::knob_shadow_png, BinaryData::knob_shadow_pngSize);
@@ -201,6 +200,7 @@ OmiAudioProcessorEditor::OmiAudioProcessorEditor (OmiAudioProcessor& p)
 
     for (int i = 0; i < numValueIds; ++i) lastValues[i] = proc.raw (valueIds[i]);
     lastPresetCounter = proc.presetCounter.load();
+    lastPreset = buildPresetLine();
     lastMidiCount = proc.midiCounter.load();
 
     const int defaultW = roundToInt ((float) defaultH * baseW / baseH);
@@ -249,6 +249,14 @@ float OmiAudioProcessorEditor::physicalScale() const
 }
 
 void OmiAudioProcessorEditor::showStatus() { statusUntil = Time::getMillisecondCounterHiRes() + 2500.0; }
+
+// message bref a la place du nom du preset
+void OmiAudioProcessorEditor::say (const String& text)
+{
+    learnLine = text;
+    learnLineUntil = statusUntil = Time::getMillisecondCounterHiRes() + 1800.0;
+    lastPresetCounter = proc.presetCounter.load();
+}
 
 void OmiAudioProcessorEditor::rebuildCaches (float sc)
 {
@@ -335,12 +343,8 @@ String OmiAudioProcessorEditor::buildStatusLine() const
 
 String OmiAudioProcessorEditor::buildPresetLine() const
 {
-    const int cp = proc.currentPreset.load();
-    String s;
-    if (cp >= 0 && cp < OmiAudioProcessor::getNumFactoryPresets())
-        s << "P" << (cp + 1) << "  " << OmiAudioProcessor::getFactoryPreset (cp).name;
-    else if (cp > 100) s << "User " << (cp - 100);
-    else               s << "Edited";
+    String s = proc.presets.line (proc.currentPreset.load(), OmiAudioProcessor::getNumFactoryPresets(),
+                                  [] (int i) { return "P" + String (i + 1) + "  " + OmiAudioProcessor::getFactoryPreset (i).name; });
     return s;
 }
 
@@ -352,6 +356,7 @@ void OmiAudioProcessorEditor::timerCallback()
     if (isShowing() && proc.chooserRequested.exchange (false)) showInstrumentChooser();
     if (getPeer() != lastPeer || now - lastRendererCheckMs > 1000.0) { lastRendererCheckMs = now; useSoftwareRenderer(); }
     hostLock.track (*this);
+    sizeKeeper.tick (*this, getHeight(), [this] { return sizeHeight (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiSizeIdx.load(), numSizes)); }, [this] (int h) { setScaledHeight (h); });
 
     if (resizeSettle > 0 && --resizeSettle == 0) rebuildCaches();
     else if (resizeSettle == 0 && now - lastScaleCheckMs > 250.0)
@@ -374,11 +379,12 @@ void OmiAudioProcessorEditor::timerCallback()
         if (std::abs (v - lastValues[i]) > 1.0e-4f) { lastValues[i] = v; changed = i; ++numChanged; }
     }
     const int pcount = proc.presetCounter.load();
-    if (pcount != lastPresetCounter) { lastPresetCounter = pcount; numChanged = 0; }
+    if (pcount != lastPresetCounter) { lastPresetCounter = pcount; numChanged = 0; statusUntil = learnLineUntil = 0.0; }       // preset charge : son nom tout de suite
     if (numChanged == 1)
     {
         lastChanged = changed; showStatus(); learnLineUntil = 0.0;
-        if (changed < 4 && proc.currentPreset.load() >= 0) proc.currentPreset = -1;
+        const String id (valueIds[changed]);
+        if (id != "active" && id != "thru" && id != "channel") proc.currentPreset = NineHandsPresets::editedIndex;       // reglage du preset : son nom reste affiche, suivi de « * »
     }
 
     const int lt = proc.learnTarget.load();
@@ -398,11 +404,6 @@ void OmiAudioProcessorEditor::timerCallback()
     const int mc = proc.midiCounter.load();
     if (mc != lastMidiCount) { lastMidiCount = mc; midiFlash = 8; }
     if (midiFlash > 0) --midiFlash;
-
-    const float target = now < statusUntil ? 1.0f : 0.0f;
-    statusAlpha += (target - statusAlpha) * (target > statusAlpha ? 0.45f : 0.25f);
-    if (statusAlpha < 0.005f) statusAlpha = 0.0f;
-    if (statusAlpha > 0.995f) statusAlpha = 1.0f;
 
     if (now - lastGlowReadMs > 3000.0)
     {
@@ -460,6 +461,7 @@ void OmiAudioProcessorEditor::timerCallback()
     if (! (scr == drawnScr)) { drawnScr = scr; askRepaint (scaled (layout::screenRect)); }
 
     const auto l1 = (learnLineUntil > 0.0 && now < learnLineUntil + 800.0 ? learnLine : buildStatusLine()), pl = buildPresetLine();
+    statusAlpha = now < statusUntil && l1.isNotEmpty() ? 1.0f : 0.0f;       // la ligne d'etat remplace le nom du preset (sans fondu, jamais d'ecran vide) ; les fleches restent
     const bool textChanged = l1 != lastLine1;
     lastLine1 = l1;
     if (std::abs (statusAlpha - drawnStatus) > 0.003f || (statusAlpha > 0.0f && textChanged))
@@ -590,32 +592,23 @@ void OmiAudioProcessorEditor::drawScreen (Graphics& g)
 void OmiAudioProcessorEditor::drawPresetBar (Graphics& g)
 {
     const auto r = presetRect;
-    const float a = statusAlpha, pa = 1.0f - a;
     // petit ecran : la vitre noire est dans le fond (decoupe du boitier)
     const Font f (FontOptions (orbReg).withHeight (layout::presetFont));
     const float aw = r.getHeight() * 0.95f;
-    if (pa > 0.0f)
+    auto arrow = [&] (Rectangle<float> ar, bool left, bool hot)
     {
-        auto arrow = [&] (Rectangle<float> ar, bool left, bool hot)
-        {
-            Path p; const auto c = ar.getCentre(); const float sz = 5.5f;
-            if (left) p.addTriangle (c.x + sz * 0.6f, c.y - sz, c.x + sz * 0.6f, c.y + sz, c.x - sz * 0.8f, c.y);
-            else      p.addTriangle (c.x - sz * 0.6f, c.y - sz, c.x - sz * 0.6f, c.y + sz, c.x + sz * 0.8f, c.y);
-            g.setColour ((hot ? Colours::white : Colours::white.withAlpha (0.6f)).withMultipliedAlpha (pa));
-            g.fillPath (p);
-        };
-        arrow (r.withWidth (aw), true, hoverZone == 1);
-        arrow (r.withTrimmedLeft (r.getWidth() - aw), false, hoverZone == 3);
-        g.setFont (f);
-        g.setColour ((midiFlash > 0 ? scrCyan : scrWhite).withAlpha ((hoverZone == 2 ? 1.0f : 0.90f) * pa));
-        g.drawFittedText (lastPreset, r.reduced (aw, 0.0f).toNearestInt(), Justification::centred, 1, 0.6f);
-    }
-    if (a > 0.0f)
-    {
-        g.setFont (f);
-        g.setColour ((midiFlash > 0 ? scrCyan : scrWhite).withAlpha (a));
-        g.drawFittedText (lastLine1.toUpperCase().replace (" DB", " dB"), r.reduced (r.getHeight() * 0.5f, 0.0f).toNearestInt(), Justification::centred, 1, 0.6f);
-    }
+        Path p; const auto c = ar.getCentre(); const float sz = 5.5f;
+        if (left) p.addTriangle (c.x + sz * 0.6f, c.y - sz, c.x + sz * 0.6f, c.y + sz, c.x - sz * 0.8f, c.y);
+        else      p.addTriangle (c.x - sz * 0.6f, c.y - sz, c.x - sz * 0.6f, c.y + sz, c.x + sz * 0.8f, c.y);
+        g.setColour ((hot ? Colours::white : Colours::white.withAlpha (0.6f)));
+        g.fillPath (p);
+    };
+    arrow (r.withWidth (aw), true, hoverZone == 1);
+    arrow (r.withTrimmedLeft (r.getWidth() - aw), false, hoverZone == 3);
+    const bool status = statusAlpha > 0.0f;                    // la ligne d'etat remplace le nom du preset entre les fleches
+    g.setFont (f);
+    g.setColour ((midiFlash > 0 ? scrCyan : scrWhite).withAlpha (status || hoverZone == 2 ? 1.0f : 0.90f));
+    g.drawFittedText (status ? lastLine1.toUpperCase().replace (" DB", " dB") : lastPreset, r.reduced (aw, 0.0f).toNearestInt(), Justification::centred, 1, 0.6f);
 }
 
 //==============================================================================
@@ -683,8 +676,7 @@ void OmiAudioProcessorEditor::mouseDown (const MouseEvent& e)
     if (e.mods.isPopupMenu()) { showContextMenu(); return; }
     const float s = (float) getHeight() / baseH;
     if (layout::screenRect.contains (e.position / s)) { showReaperMenu(); return; }
-    if (presetRect.contains (e.position / s) && statusAlpha > 0.0f)
-        { statusUntil = 0.0; learnLineUntil = 0.0; }
+    if (presetRect.contains (e.position / s)) statusUntil = learnLineUntil = 0.0;       // la ligne d'etat ne bloque pas les clics
     switch (presetZoneAt (e.position / s))
     {
         case 1: stepPreset (-1); break;
@@ -696,38 +688,25 @@ void OmiAudioProcessorEditor::mouseDown (const MouseEvent& e)
 
 void OmiAudioProcessorEditor::stepPreset (int delta)
 {
-    const int n = OmiAudioProcessor::getNumFactoryPresets();
-    int cp = proc.currentPreset.load();
-    if (cp < 0 || cp >= n) cp = delta > 0 ? -1 : 0;
-    proc.applyFactoryPreset ((cp + delta + n) % n);
+    userPresets.step (delta, proc.currentPreset.load(), OmiAudioProcessor::getNumFactoryPresets(), [this] (int i) { proc.applyFactoryPreset (i); });
 }
 
 void OmiAudioProcessorEditor::showPresetMenu()
 {
     PopupMenu m;
-    m.addSectionHeader ("Factory presets");
-    for (int i = 0; i < OmiAudioProcessor::getNumFactoryPresets(); ++i)
-        m.addItem (100 + i, String (i + 1) + ". " + OmiAudioProcessor::getFactoryPreset (i).name, true, proc.currentPreset.load() == i);
-    m.addSeparator();
-    PopupMenu load, save;
-    for (int slot = 1; slot <= 9; ++slot)
-    {
-        const bool exists = proc.hasUserPreset (slot);
-        load.addItem (200 + slot, "User " + String (slot) + (exists ? "" : "  (empty)"), exists, proc.currentPreset.load() == 100 + slot);
-        save.addItem (300 + slot, "User " + String (slot) + (exists ? "  (overwrite)" : ""));
-    }
-    m.addSubMenu ("Load user preset", load);
-    m.addSubMenu ("Save user preset", save);
     m.setLookAndFeel (&menuLnf);
-    m.showMenuAsync (PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (scaled (presetRect))),
+    NineHandsMenu::addHeader (m, menuLnf.f, NineHandsMenu::icoPreset, accent, "Presets", buildPresetLine());
+    m.addSectionHeader ("Factory Presets");
+    for (int i = 0; i < OmiAudioProcessor::getNumFactoryPresets(); ++i)
+        NineHandsMenu::addItem (m, 100 + i, String (i + 1) + ". " + OmiAudioProcessor::getFactoryPreset (i).name, NineHandsMenu::icoDot, true, proc.currentPreset.load() == i);
+    m.addSeparator();
+    userPresets.add (m, proc.currentPreset.load());
+    m.showMenuAsync (NineHandsWindow::centredOn (m, menuLnf, localAreaToGlobal (scaled (presetRect))),
         [safe = Component::SafePointer<OmiAudioProcessorEditor> (this)] (int r)
         {
-            if (safe == nullptr || r == 0) return;
+            if (safe == nullptr || r == 0 || safe->userPresets.handle (r)) return;
             auto& pr = safe->proc;
             if      (r >= 100 && r < 200) pr.applyFactoryPreset (r - 100);
-            else if (r > 200 && r < 300)  pr.loadUserPreset (r - 200);
-            else if (r > 300 && r < 400)  pr.saveUserPreset (r - 300);
-            safe->showStatus();
         });
 }
 
@@ -753,35 +732,27 @@ PopupMenu OmiAudioProcessorEditor::buildContextMenu (int learnIdx)
     auto ccText = [this] (int i)
     {
         const int cc = proc.ccMap[i].load();
-        return cc >= 0 ? "CC " + String (cc) : String ("not assigned");
+        return cc >= 0 ? "CC " + String (cc) : String ("Not Assigned");
     };
     const int lt = proc.learnTarget.load();
     if (learnIdx >= 0)
     {
         const String name = OmiAudioProcessor::learnDef (learnIdx).name;
         addHeader (menu, menuLnf.f, learnIdx < 4 ? icoKnob : icoPedal, accent, name, "MIDI: " + ccText (learnIdx));
-        if (learnIdx == 5) { menu.addItem (393, "Dry guitar sound (uncheck = instrument only)", true, proc.rawAt (OmiAudioProcessor::rThru) < 0.5f); menu.addSeparator(); }
+        if (learnIdx == 5) { menu.addItem (393, "Dry Guitar Sound (Uncheck = Instrument Only)", true, proc.rawAt (OmiAudioProcessor::rThru) < 0.5f); menu.addSeparator(); }
         menu.addItem (1000 + learnIdx, "MIDI Learn: " + name, true, lt == learnIdx);
         menu.addItem (1100 + learnIdx, "Clear MIDI: " + name, proc.ccMap[learnIdx].load() >= 0);
-        menu.addItem (1200, "Cancel MIDI learn", lt >= 0);
+        menu.addItem (1200, "Cancel MIDI Learn", lt >= 0);
         return menu;
     }
 
-    addHeader (menu, menuLnf.f, icoPedal, accent, "Omi", "Guitar to MIDI  v" + String (JucePlugin_VersionString));
+    addHeader (menu, menuLnf.f, icoPedal, accent, "Omi", "Guitar To MIDI  v" + String (JucePlugin_VersionString));
     addReaperItems (menu);
     PopupMenu factory;
     for (int i = 0; i < OmiAudioProcessor::getNumFactoryPresets(); ++i)
         factory.addItem (100 + i, String (i + 1) + ". " + OmiAudioProcessor::getFactoryPreset (i).name, true, proc.currentPreset.load() == i);
-    menu.addSubMenu ("Factory presets", factory);
-    PopupMenu load, save;
-    for (int slot = 1; slot <= 9; ++slot)
-    {
-        const bool exists = proc.hasUserPreset (slot);
-        load.addItem (200 + slot, "User " + String (slot) + (exists ? "" : "  (empty)"), exists, proc.currentPreset.load() == 100 + slot);
-        save.addItem (300 + slot, "User " + String (slot) + (exists ? "  (overwrite)" : ""));
-    }
-    menu.addSubMenu ("Load user preset", load);
-    menu.addSubMenu ("Save user preset", save);
+    menu.addSubMenu ("Factory Presets", factory);
+    userPresets.add (menu, proc.currentPreset.load());
     menu.addSeparator();
 
     // reglages propres a Omi
@@ -789,23 +760,23 @@ PopupMenu OmiAudioProcessorEditor::buildContextMenu (int learnIdx)
     const int fNow = roundToInt (proc.rawAt (OmiAudioProcessor::rFeel));
     const char* feelHelp[3] = { "Fast (lowest latency)", "Normal", "Stable (fewest wrong notes)" };
     for (int i = 0; i < 3; ++i) feel.addItem (50 + i, feelHelp[i], true, fNow == i);
-    menu.addSubMenu ("Play feel", feel);
+    menu.addSubMenu ("Play Feel", feel);
     const int lNow = roundToInt (proc.rawAt (OmiAudioProcessor::rLowest));
     for (int k = 0; k < OmiAudioProcessor::numLowest; ++k) { const int i = OmiAudioProcessor::lowestMenuOrder (k); lowest.addItem (60 + i, OmiAudioProcessor::lowestNames()[i], true, lNow == i); }
-    menu.addSubMenu ("Lowest note", lowest);
+    menu.addSubMenu ("Lowest Note", lowest);
     const int cNow = roundToInt (proc.rawAt (OmiAudioProcessor::rChannel));
     for (int i = 1; i <= 16; ++i) chan.addItem (70 + i, "Channel " + String (i), true, cNow == i);
-    menu.addSubMenu ("MIDI out channel", chan);
+    menu.addSubMenu ("MIDI Out Channel", chan);
     PopupMenu fold;
     const int foNow = roundToInt (proc.rawAt (OmiAudioProcessor::rFold));
-    fold.addSectionHeader ("Lower notes go up one octave");
+    fold.addSectionHeader ("Lower Notes Go Up One Octave");
     for (int k = 0; k < OmiAudioProcessor::numFold; ++k) { const int i = OmiAudioProcessor::foldMenuOrder (k); fold.addItem (i < 4 ? 40 + i : 41 + i, OmiAudioProcessor::foldNames()[i], true, foNow == i); }   // 44 = octave hold
-    menu.addSubMenu ("Lowest MIDI note out", fold);
-    menu.addItem (44, "Octave hold (keep the ringing note when its octave is played)", true, proc.rawAt (OmiAudioProcessor::rOctHold) > 0.5f);
+    menu.addSubMenu ("Lowest MIDI Note Out", fold);
+    menu.addItem (44, "Octave Hold (Keep The Ringing Note When Its Octave Is Played)", true, proc.rawAt (OmiAudioProcessor::rOctHold) > 0.5f);
     const bool muted = proc.rawAt (OmiAudioProcessor::rThru) > 0.5f;
-    thru.addItem (90, "Thru (guitar still heard)", true, ! muted);
-    thru.addItem (91, "Mute (MIDI only)", true, muted);
-    menu.addSubMenu ("Guitar audio", thru);
+    thru.addItem (90, "Thru (Guitar Still Heard)", true, ! muted);
+    thru.addItem (91, "Mute (MIDI Only)", true, muted);
+    menu.addSubMenu ("Guitar Audio", thru);
     menu.addSeparator();
 
     PopupMenu midi;
@@ -813,8 +784,8 @@ PopupMenu OmiAudioProcessorEditor::buildContextMenu (int learnIdx)
     for (int i = 0; i < OmiAudioProcessor::numLearn; ++i)
         midi.addItem (1000 + i, "Learn: " + String (OmiAudioProcessor::learnDef (i).name) + "  (" + ccText (i) + ")", true, lt == i);
     midi.addSeparator();
-    midi.addItem (1200, "Cancel MIDI learn", lt >= 0);
-    midi.addItem (1201, "Clear all MIDI assignments");
+    midi.addItem (1200, "Cancel MIDI Learn", lt >= 0);
+    midi.addItem (1201, "Clear All MIDI Assignments");
     midi.addSeparator();
     NineHandsWindow::addMidiFootswitchMode (midi, proc.rawAt (OmiAudioProcessor::rMidiFsMode) < 0.5f);
     midi.addSeparator();
@@ -824,8 +795,8 @@ PopupMenu OmiAudioProcessorEditor::buildContextMenu (int learnIdx)
 
     const char* names[numSizes] = { "60 %", "75 %", "100 %" };
     const int heights[numSizes] = { sizeHeight (0), sizeHeight (1), sizeHeight (2) };
-    menu.addSubMenu ("Plugin size", NineHandsWindow::sizeMenu (JucePlugin_Name, numSizes, names, heights, getHeight()));
-    menu.addSubMenu ("Glow intensity", NineHandsWindow::glowMenu (glowPc));
+    menu.addSubMenu ("Plugin Size", NineHandsWindow::sizeMenu (JucePlugin_Name, numSizes, names, heights, getHeight()));
+    menu.addSubMenu ("Glow Intensity", NineHandsWindow::glowMenu (glowPc));
     return menu;
 }
 
@@ -835,7 +806,7 @@ void OmiAudioProcessorEditor::showContextMenu (int learnIdx)
     menu.showMenuAsync (PopupMenu::Options().withMousePosition(),       // toujours la ou l'on clique
         [safe = Component::SafePointer<OmiAudioProcessorEditor> (this)] (int r)
         {
-            if (safe == nullptr || r == 0) return;
+            if (safe == nullptr || r == 0 || safe->userPresets.handle (r)) return;
             auto& ed = *safe;
             auto& pr = ed.proc;
             int inst = pr.uiSizeIdx.load();
@@ -844,9 +815,7 @@ void OmiAudioProcessorEditor::showContextMenu (int learnIdx)
             if (const int pc = NineHandsWindow::handleGlow (r, JucePlugin_Name))
             {
                 ed.setGlowPercent (pc);
-                ed.learnLine = "Glow  " + String (pc) + " %";
-                ed.learnLineUntil = Time::getMillisecondCounterHiRes() + 1500.0;
-                ed.statusUntil = jmax (ed.statusUntil, ed.learnLineUntil);
+                ed.say ("Glow  " + String (pc) + " %");
                 return;
             }
             if      (r == NineHandsWindow::idLatch)     pr.setParamValue ("midiFsMode", 0.0f);
@@ -859,11 +828,8 @@ void OmiAudioProcessorEditor::showContextMenu (int learnIdx)
             else if (r >= 71 && r <= 86) pr.setParamValue ("channel", (float) (r - 70));
             else if (r == 90 || r == 91) pr.setParamValue ("thru", (float) (r - 90));
             else if (r >= 100 && r < 200) pr.applyFactoryPreset (r - 100);
-            else if (r > 200 && r < 300)  pr.loadUserPreset (r - 200);
-            else if (r > 300 && r < 400)  pr.saveUserPreset (r - 300);
             else if (ed.handleReaperItem (r)) return;
-            else if (r >= 1000) { ed.handleMidiMenu (r); return; }
-            ed.showStatus();
+            else if (r >= 1000) ed.handleMidiMenu (r);
         });
 }
 
@@ -879,15 +845,15 @@ void OmiAudioProcessorEditor::addReaperItems (PopupMenu& menu)
     {
         const auto& t = recv.getReference (i);
         if (t.instrument.isNotEmpty()) omi::ReaperBridge::setLastInstrument (t.instrument);
-        menu.addItem (400 + i, juce::String (juce::CharPointer_UTF8 ("MIDI \xe2\x86\x92 ")) + t.trackName + (t.instrument.isNotEmpty() ? "  (" + t.instrument.fromFirstOccurrenceOf (": ", false, false) + ")" : String ("  (no instrument)")));
+        menu.addItem (400 + i, juce::String (juce::CharPointer_UTF8 ("MIDI \xe2\x86\x92 ")) + t.trackName + (t.instrument.isNotEmpty() ? "  (" + t.instrument.fromFirstOccurrenceOf (": ", false, false) + ")" : String ("  (No Instrument)")));
     }
-    menu.addItem (390, recv.isEmpty() ? "Create MIDI track + choose instrument..." : "Create another MIDI track + choose instrument...");
+    menu.addItem (390, recv.isEmpty() ? "Create MIDI Track + Choose Instrument..." : "Create Another MIDI Track + Choose Instrument...");
     const auto last = omi::ReaperBridge::lastInstrument();
     if (last.isNotEmpty())
-        menu.addItem (391, "Create MIDI track with " + last.fromFirstOccurrenceOf (": ", false, false));
-    menu.addItem (392, "Create the MIDI track automatically when Omi is inserted", true, omi::ReaperBridge::autoCreate());
+        menu.addItem (391, "Create MIDI Track With " + last.fromFirstOccurrenceOf (": ", false, false));
+    menu.addItem (392, "Create The MIDI Track Automatically When Omi Is Inserted", true, omi::ReaperBridge::autoCreate());
     menu.addSeparator();
-    menu.addItem (393, "Dry guitar sound (uncheck = instrument only)", true, proc.rawAt (OmiAudioProcessor::rThru) < 0.5f);
+    menu.addItem (393, "Dry Guitar Sound (Uncheck = Instrument Only)", true, proc.rawAt (OmiAudioProcessor::rThru) < 0.5f);
     menu.addSeparator();
 }
 
@@ -919,9 +885,9 @@ void OmiAudioProcessorEditor::showInstrumentChooser()
     if (chooserList.isEmpty()) { rb.createInstrumentTrack ({}); return; }      // REAPER ancien : sa propre fenetre de choix
     PopupMenu menu;
     menu.setLookAndFeel (&menuLnf);
-    NineHandsMenu::addHeader (menu, menuLnf.f, NineHandsMenu::icoMidi, accent, "New MIDI track", "Choose the instrument");
+    NineHandsMenu::addHeader (menu, menuLnf.f, NineHandsMenu::icoMidi, accent, "New MIDI Track", "Choose The Instrument");
     const auto last = omi::ReaperBridge::lastInstrument();
-    if (last.isNotEmpty()) { menu.addItem (2000, "Last used: " + last.fromFirstOccurrenceOf (": ", false, false)); menu.addSeparator(); }
+    if (last.isNotEmpty()) { menu.addItem (2000, "Last Used: " + last.fromFirstOccurrenceOf (": ", false, false)); menu.addSeparator(); }
     // format (VST3i, VSTi, CLAPi...) -> fabricant -> instrument
     std::map<String, std::map<String, PopupMenu>> tree;
     for (int i = 0; i < chooserList.size(); ++i)
@@ -940,7 +906,7 @@ void OmiAudioProcessorEditor::showInstrumentChooser()
         menu.addSubMenu (f.first, fm);
     }
     menu.addSeparator();
-    menu.addItem (2001, "Cancel (no MIDI track)");
+    menu.addItem (2001, "Cancel (No MIDI Track)");
     auto opts = PopupMenu::Options();
     opts = isShowing() ? opts.withTargetScreenArea (localAreaToGlobal (scaled (layout::screenRect))) : opts.withMousePosition();
     menu.showMenuAsync (opts, [safe = Component::SafePointer<OmiAudioProcessorEditor> (this)] (int r)
@@ -963,7 +929,7 @@ void OmiAudioProcessorEditor::showReaperMenu()
     if (! proc.reaperBridge.available()) { showContextMenu(); return; }
     PopupMenu menu;
     menu.setLookAndFeel (&menuLnf);
-    NineHandsMenu::addHeader (menu, menuLnf.f, NineHandsMenu::icoMidi, accent, "MIDI out", "Instrument track in REAPER");
+    NineHandsMenu::addHeader (menu, menuLnf.f, NineHandsMenu::icoMidi, accent, "MIDI Out", "Instrument Track In REAPER");
     addReaperItems (menu);
     menu.showMenuAsync (PopupMenu::Options().withMousePosition(),
         [safe = Component::SafePointer<OmiAudioProcessorEditor> (this)] (int r)

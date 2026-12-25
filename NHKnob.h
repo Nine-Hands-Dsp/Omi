@@ -14,9 +14,6 @@ public:
         float startAngle = juce::degreesToRadians (-135.0f);
         float endAngle   = juce::degreesToRadians ( 135.0f);
         juce::Point<float> shadowOffset { 0.025f, 0.025f };   // lumiere en haut a gauche a 45 deg -> ombre a 45 deg vers le bas a droite
-        float blurMax    = 0.0f;                                 // aucun flou de mouvement (regle du 18 dec. 2026)
-        float blurStep   = juce::degreesToRadians (3.0f);
-        float blurDecay  = 0.6f;
         float dragPixels = 250.0f;
     };
 
@@ -28,7 +25,6 @@ public:
     {
         attachment.sendInitialUpdate();
         shown = target;
-        lastAngle = angleFor (shown);
         startTimerHz (30);
     }
 
@@ -86,17 +82,11 @@ private:
 
         shown = target;
         const auto a = angleFor (shown);
-        const auto v = a - lastAngle;
-        lastAngle = a;
-        if (std::abs (v) > 1.0e-5f) blurDir = v > 0.0f ? 1.0f : -1.0f;
-        blurSpan = juce::jmax (juce::jmin (std::abs (v), style.blurMax), blurSpan * style.blurDecay);
-        if (blurSpan < 0.002f) blurSpan = 0.0f;
-
-        const bool changed = dirty || std::abs (a - drawnAngle) > 1.0e-4f || blurSpan != drawnSpan;
+        const bool changed = dirty || std::abs (a - drawnAngle) > 1.0e-4f;
         if (changed && stack.isValid())
         {
             renderFrame (a);
-            drawnAngle = a; drawnSpan = blurSpan; dirty = false;
+            drawnAngle = a; dirty = false;
             repaint();
         }
     }
@@ -108,7 +98,6 @@ private:
         if (frame.getWidth() != w || frame.getHeight() != h)
         {
             frame   = juce::Image (juce::Image::ARGB, w, h, true);
-            scratch = juce::Image (juce::Image::ARGB, w, h, true);
         }
         frame.clear (frame.getBounds());
         juce::Graphics g (frame);
@@ -117,28 +106,9 @@ private:
         const auto b = getLocalBounds().toFloat();
         const auto d = juce::jmin (b.getWidth(), b.getHeight());
         const auto c = b.getCentre();
-        if (shadowCache.isValid()) drawBlurred (g, shadowCache, c + style.shadowOffset * d, a);
-        drawBlurred (g, stack, c, a);
+        if (shadowCache.isValid()) g.drawImageTransformed (shadowCache, place (shadowCache, c + style.shadowOffset * d, a), false);
+        g.drawImageTransformed (stack, place (stack, c, a), false);
         if (highlightCache.isValid()) g.drawImage (highlightCache, b.withSizeKeepingCentre (d, d));
-    }
-
-    void drawBlurred (juce::Graphics& g, const juce::Image& img, juce::Point<float> c, float a)
-    {
-        if (blurSpan <= 0.0f) { g.drawImageTransformed (img, place (img, c, a), false); return; }
-        const int n = juce::jlimit (4, 16, (int) std::ceil (blurSpan / style.blurStep) + 1);
-        scratch.clear (scratch.getBounds());
-        {
-            juce::Graphics gs (scratch);
-            gs.addTransform (juce::AffineTransform::scale (scale));
-            gs.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-            for (int k = 0; k < n; ++k)
-            {
-                const auto t = (float) k / (float) (n - 1);
-                gs.setOpacity (1.0f / (float) (k + 1)); // moyenne progressive exacte
-                gs.drawImageTransformed (img, place (img, c, a - blurDir * blurSpan * t), false);
-            }
-        }
-        g.drawImage (scratch, getLocalBounds().toFloat());
     }
 
     void rebuildCache()
@@ -167,10 +137,10 @@ private:
     Layers layers;
     Style style;
     juce::ParameterAttachment attachment;
-    juce::Image stack, shadowCache, highlightCache, frame, scratch;
-    float scale = 1.0f, target = 0.0f, shown = 0.0f, lastAngle = 0.0f;
-    float blurSpan = 0.0f, blurDir = 1.0f, lastY = 0.0f;
-    float drawnAngle = 1.0e9f, drawnSpan = -1.0f;
+    juce::Image stack, shadowCache, highlightCache, frame;
+    float scale = 1.0f, target = 0.0f, shown = 0.0f;
+    float lastY = 0.0f;
+    float drawnAngle = 1.0e9f;
     int resizeSettle = 0, scaleTick = 0;
     bool dragging = false, dirty = true;
 };

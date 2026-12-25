@@ -5,6 +5,7 @@
 #include <atomic>
 #include "OmiDSP.h"
 #include "ReaperBridge.h"
+#include "NineHandsPresets.h"
 
 //==============================================================================
 // OMI (NINE HANDS | DSP) - convertisseur guitare -> MIDI (monophonique), voir README.md et OmiDSP.h.
@@ -50,10 +51,8 @@ public:
     void changeProgramName (int, const juce::String&) override {}
     void applyFactoryPreset (int index);
 
-    bool saveUserPreset (int slot);
-    bool loadUserPreset (int slot);
-    bool hasUserPreset (int slot) const;
-    static juce::File getUserPresetFile();
+    void writePreset (juce::XmlElement&) const;        // presets du dossier choisi (NineHandsPresets.h)
+    void readPreset (const juce::XmlElement&);
 
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
@@ -96,6 +95,8 @@ public:
     std::atomic<int> uiSizeIdx { -1 };
     std::atomic<int> currentPreset { 0 };
     std::atomic<int> presetCounter { 0 };
+    NineHandsPresets::Library presets { JucePlugin_Name, [this] (juce::XmlElement& x) { writePreset (x); }, [this] (const juce::XmlElement& x) { readPreset (x); },
+                                        [this] { currentPreset = NineHandsPresets::userIndex; ++presetCounter; }, [] (NineHandsPresets::Library& l) { l.importSlots (l.appData().getChildFile ("Omi").getChildFile ("UserPresets.xml")); } };
     std::atomic<int> lastMidiCC { -1 }, lastMidiValue { 0 }, lastMidiProgram { -1 }, midiCounter { 0 };
 
     static constexpr int numKnobs = 4;

@@ -46,7 +46,7 @@ jobs:
           if-no-files-found: error
 
   # Publie la version (tag v<VERSION de CMakeLists>) en Release GitHub, fichiers a nom fixe :
-  # les liens .../releases/latest/download/Omi-VST3-<OS>.zip du README suivent chaque version.
+  # les liens .../releases/latest/download/Omi-VST3-<OS>.zip suivent chaque version.
   # Version Windows publiee sans attendre le Mac (Mac de GitHub parfois satures) ;
   # release-mac ajoute ensuite l'archive macOS a la meme Release.
   release:

@@ -95,6 +95,7 @@ private:
     void handleMidiMenu (int r);
     void showPresetMenu();
     void stepPreset (int delta);
+    void say (const juce::String&);                         // message bref a la place du nom du preset
     void rebuildCaches (float scale = 0.0f);
     float physicalScale() const;
     juce::Rectangle<int> scaled (juce::Rectangle<float> r) const;
@@ -117,6 +118,8 @@ private:
     juce::Typeface::Ptr labelFace, boldFace, lightFace, orbMed, orbReg;
     NineHandsMenu::MenuLnf menuLnf;
     NineHandsWindow::HostLock hostLock;
+    NineHandsWindow::SizeKeeper sizeKeeper;
+    NineHandsPresets::Menus userPresets { proc.presets, *this, [this] (const juce::String& s) { say (s); } };
     juce::Path printPath, greyPath;
     std::unique_ptr<juce::Drawable> logo;
 
